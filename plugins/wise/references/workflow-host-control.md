@@ -66,7 +66,7 @@ with the exact active plugin key and scope. A project binding also requires its
 exact `project_path`. Ambiguous or removed entries fail with a repair message at
 launch. When a session loaded an older root than the active source selects,
 `refresh-host` changes nothing and returns `loaded_root_active: false` with a
-restart hint. The installed `launcher.py` copy is rewritten only when a refresh
+hint, and `setup-host` refuses to pin that root. The installed `launcher.py` copy is rewritten only when a refresh
 or setup applies, so an existing pinned binding migrates on the first skill start
 or `/wise-init` after an upgrade to this version.
 Do not apply the Claude metadata format to another host's registry.

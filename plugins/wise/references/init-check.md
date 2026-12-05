@@ -6,7 +6,9 @@ loaded plugin root as described in [host control](workflow-host-control.md).
 Run its guarded `refresh-host` before checking init. An upgrade refresh invalidates
 previous runtime/registration probes; run init to rebuild that evidence while
 preserving optional skips. Do not interpret a successful file refresh as a native
-session connection.
+session connection. When `refresh-host` returns `loaded_root_active: false`, this
+session loaded an older root than the active Claude install. Stop and tell the
+user to start a new session. Do not run /wise-init from this session.
 
 ```bash
 "${WISE_PYTHON:-python3}" "${WISE_PLUGIN_ROOT}/scripts/init-registry.py" --host "$WISE_HOST" check

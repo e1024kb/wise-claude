@@ -301,6 +301,17 @@ def plan_setup(
     registry = json.loads(original) if original else {"version": 1, "hosts": {}}
     if host == "claude" and source is None:
         source = detect_claude_source(root, home)
+        existing = registry["hosts"].get(host, {}).get("source")
+        if source is None and existing:
+            try:
+                active = resolve_root(registry, host)
+            except LaunchError:
+                active = None
+            if active is not None and active.resolve() != root.resolve():
+                raise SetupError(
+                    f"The loaded root {root} is not the active install {active}; "
+                    "start a new session to load the active install"
+                )
     binding: dict[str, Any] = {"plugin_root": str(root)}
     if source is not None:
         binding["source"] = source
@@ -557,8 +568,8 @@ def refresh_existing(
                     "plugin_root": str(active),
                     "loaded_root_active": False,
                     "hint": (
-                        f"This session loaded {root}, but the active install is {active}; "
-                        "restart the session to load the active install"
+                        f"The loaded root {root} is not the active install {active}; "
+                        "start a new session to load the active install"
                     ),
                 }
     if (

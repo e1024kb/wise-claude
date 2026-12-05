@@ -580,8 +580,10 @@ def test_refresh_from_old_session_keeps_active_source_binding(tmp_path: Path) ->
     before = registry_path.read_bytes()
     result = refresh_existing(plugin_root=old, host="claude", home=home)
     assert not result["refreshed"] and result["loaded_root_active"] is False
-    assert result["plugin_root"] == str(new) and "restart" in result["hint"]
+    assert result["plugin_root"] == str(new) and "not the active install" in result["hint"]
     assert registry_path.read_bytes() == before
+    with pytest.raises(SetupError, match="not the active install"):
+        plan_setup(plugin_root=old, host="claude", home=home)
 
 
 def test_other_hosts_never_derive_claude_source(tmp_path: Path) -> None:
