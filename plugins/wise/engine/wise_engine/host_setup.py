@@ -17,7 +17,7 @@ from typing import Any
 
 import tomlkit
 
-from .launcher import resolve_root, validate_root
+from .launcher import LaunchError, resolve_root, validate_root
 
 HOSTS = ("claude", "codex", "cursor", "grok")
 SERVER = "wise-engine"
@@ -63,6 +63,53 @@ def config_path(host: str, home: Path, override: str | None = None) -> Path:
         if host == "claude" and os.environ.get("CLAUDE_CONFIG_DIR"):
             return Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser().absolute() / ".claude.json"
     return home / defaults[host]
+
+
+def claude_plugins_metadata(home: Path) -> Path:
+    if home.absolute() == Path.home().absolute() and os.environ.get("CLAUDE_CONFIG_DIR"):
+        base = Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser().absolute()
+    else:
+        base = home / ".claude"
+    return base / "plugins/installed_plugins.json"
+
+
+def _selects(source: dict[str, Any], root: Path) -> bool:
+    try:
+        selected = resolve_root({"hosts": {"claude": {"source": source}}}, "claude")
+    except LaunchError:
+        return False
+    return selected.resolve() == root.resolve()
+
+
+def detect_claude_source(root: Path, home: Path) -> dict[str, Any] | None:
+    """Return the installed_plugins.json selector whose entry installs `root`.
+
+    Return None when the metadata is missing or no single entry selects `root`
+    (for example a `--plugin-dir` development root). The caller keeps a pinned
+    binding in that case.
+    """
+    metadata = claude_plugins_metadata(home)
+    try:
+        plugins = json.loads(metadata.read_text())["plugins"]
+        matches = [
+            (key, entry)
+            for key, entries in plugins.items()
+            if key.split("@", 1)[0] == "wise"
+            for entry in entries
+            if isinstance(entry, dict)
+            and Path(entry["installPath"]).expanduser().resolve() == root.resolve()
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if len(matches) > 1:
+        matches = [match for match in matches if match[1].get("scope") == "user"]
+    if len(matches) != 1:
+        return None
+    key, entry = matches[0]
+    source: dict[str, Any] = {"path": str(metadata), "key": key, "scope": entry.get("scope")}
+    if entry.get("projectPath") is not None:
+        source["project_path"] = entry["projectPath"]
+    return source if _selects(source, root) else None
 
 
 def merge_config(host: str, raw: bytes | None, entry: dict[str, Any]) -> bytes:
@@ -222,11 +269,13 @@ class Plan:
     state: Path
     entry: dict[str, Any]
     changes: list[Change]
+    source: dict[str, Any] | None = None
 
     def preview(self) -> dict[str, Any]:
         return {
             "host": self.host,
             "plugin_root": str(self.root),
+            "source": self.source,
             "server": SERVER,
             "entry": self.entry,
             "files": [change.preview() for change in self.changes],
@@ -250,6 +299,8 @@ def plan_setup(
     registry_path = state / "installations.json"
     original = read(registry_path)
     registry = json.loads(original) if original else {"version": 1, "hosts": {}}
+    if host == "claude" and source is None:
+        source = detect_claude_source(root, home)
     binding: dict[str, Any] = {"plugin_root": str(root)}
     if source is not None:
         binding["source"] = source
@@ -294,7 +345,7 @@ def plan_setup(
         if before_mode is not None and path != launcher:
             mode = before_mode
         changes.append(Change(path, existing, content, mode, before_mode))
-    return Plan(host, root, state, entry, changes)
+    return Plan(host, root, state, entry, changes, source)
 
 
 def _launcher_script(registry: dict[str, Any]) -> bytes:
@@ -489,14 +540,39 @@ def refresh_existing(
             "Automatic refresh requires an unchanged Wise registration; run explicit setup"
         ) from error
     version = json.loads((root / ".claude-plugin/plugin.json").read_text()).get("version")
-    if binding["plugin_root"] == str(root) and binding.get("install_version") == version:
+    source = binding.get("source")
+    if host == "claude" and not (source and _selects(source, root)):
+        detected = detect_claude_source(root, home)
+        if detected is not None:
+            source = detected
+        elif source:
+            try:
+                active = resolve_root(registry, host)
+            except LaunchError:
+                active = None
+            if active is not None:
+                return {
+                    "refreshed": False,
+                    "transaction": None,
+                    "plugin_root": str(active),
+                    "loaded_root_active": False,
+                    "hint": (
+                        f"This session loaded {root}, but the active install is {active}; "
+                        "restart the session to load the active install"
+                    ),
+                }
+    if (
+        binding["plugin_root"] == str(root)
+        and binding.get("install_version") == version
+        and binding.get("source") == source
+    ):
         return {"refreshed": False, "transaction": None, "plugin_root": str(root)}
     plan = plan_setup(
         plugin_root=root,
         host=host,
         home=home,
         config=str(target),
-        source=binding.get("source"),
+        source=source,
         python=binding["python"],
     )
     for change in plan.changes:
@@ -524,4 +600,5 @@ def refresh_existing(
         "refreshed": transaction is not None,
         "transaction": str(transaction) if transaction else None,
         "plugin_root": str(root),
+        "source": source,
     }

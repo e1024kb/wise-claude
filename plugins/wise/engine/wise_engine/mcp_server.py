@@ -9,6 +9,7 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib.resources import files
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import anyio
@@ -56,6 +57,54 @@ class DaemonCall(Protocol):
 
 
 DaemonUnavailableError = ConnectError
+
+StaleCheck = Callable[[], "CallToolResult | None"]
+
+
+def stale_installation(
+    env: Mapping[str, str] | None = None,
+    *,
+    home: Path | None = None,
+    plugin_root: Path | None = None,
+) -> CallToolResult | None:
+    """Return an error when the host binding now selects another Wise install.
+
+    The MCP process resolves its install once at launch. After a plugin update
+    the binding selects the new install, but this process still serves the old
+    workflows. Fail open when the selection cannot be determined.
+    """
+    from .launcher import LaunchError, resolve_root
+    from .paths import PLUGIN_ROOT
+
+    env = os.environ if env is None else env
+    host = env.get("WISE_HOST")
+    if not host or env.get("WISE_PLUGIN_ROOT"):
+        return None
+    registry = (home or Path.home()) / ".local/share/wise/installations.json"
+    running = (plugin_root or PLUGIN_ROOT).resolve()
+    try:
+        active = resolve_root(json.loads(registry.read_text()), host).resolve()
+    except (OSError, ValueError, LaunchError):
+        return None
+    if active == running:
+        return None
+    return error_result(
+        "STALE_INSTALLATION",
+        f"This wise-engine MCP server runs Wise {_version_at(running)} from {running}, "
+        f"but the active install is Wise {_version_at(active)} at {active}. "
+        "Reconnect the wise-engine MCP server (for example /mcp in Claude Code) or start "
+        "a new session, then retry. Runs already started stay available through "
+        "wise_wait and wise_status.",
+        running_root=str(running),
+        active_root=str(active),
+    )
+
+
+def _version_at(root: Path) -> str:
+    try:
+        return str(json.loads((root / ".claude-plugin/plugin.json").read_text())["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "unknown"
 
 
 class DaemonLink:
@@ -390,7 +439,12 @@ async def _parent_call(
     ctx: ServerRequestContext[Any, Any],
     call: DaemonCall,
     refresh: Callable[[], None] | None,
+    stale: StaleCheck | None = None,
 ) -> CallToolResult:
+    if name in ("wise_preflight", "wise_run") and stale is not None:
+        stale_error = stale()
+        if stale_error is not None:
+            return stale_error
     if name == "wise_preflight":
         if args.pop("interactive"):
             return await _preflight(call, args, ctx, refresh)
@@ -473,6 +527,7 @@ def _create_server(
     refresh: Callable[[], None] | None = None,
     token: str = "",
     ask_timeout_ms: int = WAIT_DEFAULT_MS,
+    stale: StaleCheck | None = None,
 ) -> Server[Any]:
     definitions = tool_definitions(kind)
     schemas = {tool["name"]: tool["inputSchema"] for tool in definitions}
@@ -516,7 +571,7 @@ def _create_server(
             )
         try:
             if kind == "parent":
-                return await _parent_call(params.name, args, ctx, call, refresh)
+                return await _parent_call(params.name, args, ctx, call, refresh, stale)
             return await _child_call(params.name, args, call, token, ask_timeout_ms)
         except (DaemonUnavailableError, RpcError) as rpc_error:
             return to_error_result(rpc_error)
@@ -539,6 +594,7 @@ def create_mcp_server(
     daemon: dict[str, Any] | None = None,
     auto_start: bool = True,
     current_version: Callable[[], str] | None = None,
+    stale: StaleCheck | None = None,
 ) -> Server[Any]:
     if call is None:
         link = DaemonLink(daemon=daemon, auto_start=auto_start, current_version=current_version)
@@ -549,6 +605,7 @@ def create_mcp_server(
         version=version or (daemon or {}).get("version") or plugin_version(),
         refresh=refresh,
         close=close,
+        stale=stale,
     )
 
 
@@ -675,7 +732,11 @@ async def mcp_command(argv: list[str], io: Any) -> int:
     options = {**path_opts_from(args, env), "client": "wise-engine mcp"}
     try:
         await serve_stdio(
-            create_mcp_server(daemon=options, auto_start=args["flags"].get("no-start") is not True)
+            create_mcp_server(
+                daemon=options,
+                auto_start=args["flags"].get("no-start") is not True,
+                stale=lambda: stale_installation(env),
+            )
         )
         return 0
     except Exception as error:

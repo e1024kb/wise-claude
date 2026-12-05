@@ -460,3 +460,132 @@ def test_doctor_rejects_incomplete_launch_chain(tmp_path: Path, missing: str) ->
     report = doctor(home=home, host="codex")
     assert report["registration_ok"]
     assert not report["launcher_ok"]
+
+
+def _claude_metadata(home: Path, entries: dict) -> Path:
+    metadata = home / ".claude/plugins/installed_plugins.json"
+    metadata.parent.mkdir(parents=True, exist_ok=True)
+    metadata.write_text(json.dumps({"version": 2, "plugins": entries}))
+    return metadata
+
+
+def _legacy_claude_binding(root: Path, home: Path) -> None:
+    """Register a pinned Claude binding as releases before 7.5.0 did."""
+    plan = plan_setup(plugin_root=root, host="claude", home=home)
+    assert plan.source is None
+    apply_plan(plan)
+
+
+def test_setup_derives_claude_source_and_follows_plugin_update(tmp_path: Path) -> None:
+    first = installation(tmp_path / "cache/wise/7.4.0", "7.4.0")
+    second = installation(tmp_path / "cache/wise/7.5.0", "7.5.0")
+    home = tmp_path / "home"
+    key = "wise@wise-claude"
+    metadata = _claude_metadata(home, {key: [{"scope": "user", "installPath": str(first)}]})
+    plan = plan_setup(plugin_root=first, host="claude", home=home)
+    assert plan.preview()["source"] == {"path": str(metadata), "key": key, "scope": "user"}
+    apply_plan(plan)
+    registry_path = location(home) / "installations.json"
+    before = registry_path.read_bytes()
+    _claude_metadata(home, {key: [{"scope": "user", "installPath": str(second)}]})
+    assert resolve_root(json.loads(before), "claude") == second
+    assert registry_path.read_bytes() == before
+
+
+def test_refresh_migrates_pinned_claude_binding_on_upgrade(tmp_path: Path) -> None:
+    from wise_engine.host_setup import refresh_existing
+
+    first = installation(tmp_path / "cache/wise/7.2.0", "7.2.0")
+    second = installation(tmp_path / "cache/wise/7.4.0", "7.4.0")
+    third = installation(tmp_path / "cache/wise/7.5.0", "7.5.0")
+    home = tmp_path / "home"
+    _legacy_claude_binding(first, home)
+    key = "wise@wise-claude"
+    _claude_metadata(home, {key: [{"scope": "user", "installPath": str(second)}]})
+    result = refresh_existing(plugin_root=second, host="claude", home=home)
+    assert result["refreshed"] and result["source"]["key"] == key
+    registry = json.loads((location(home) / "installations.json").read_text())
+    assert registry["hosts"]["claude"]["source"]["scope"] == "user"
+    _claude_metadata(home, {key: [{"scope": "user", "installPath": str(third)}]})
+    assert resolve_root(registry, "claude") == third
+
+
+def test_refresh_migrates_pinned_claude_binding_at_same_version(tmp_path: Path) -> None:
+    from wise_engine.host_setup import refresh_existing
+
+    root = installation(tmp_path / "cache/wise/7.4.0", "7.4.0")
+    home = tmp_path / "home"
+    _legacy_claude_binding(root, home)
+    _claude_metadata(home, {"wise@wise-claude": [{"scope": "user", "installPath": str(root)}]})
+    result = refresh_existing(plugin_root=root, host="claude", home=home)
+    assert result["refreshed"] and result["source"] is not None
+    again = refresh_existing(plugin_root=root, host="claude", home=home)
+    assert not again["refreshed"]
+
+
+@pytest.mark.parametrize("case", ["missing", "unlisted", "ambiguous", "invalid"])
+def test_refresh_keeps_pinned_binding_without_unique_metadata(tmp_path: Path, case: str) -> None:
+    from wise_engine.host_setup import refresh_existing
+
+    first = installation(tmp_path / "cache/wise/1", "1")
+    second = installation(tmp_path / "cache/wise/2", "2")
+    home = tmp_path / "home"
+    _legacy_claude_binding(first, home)
+    if case == "unlisted":
+        _claude_metadata(home, {"wise@wise-claude": [{"scope": "user", "installPath": "/x"}]})
+    elif case == "ambiguous":
+        _claude_metadata(
+            home,
+            {
+                "wise@one": [{"scope": "project", "projectPath": "/a", "installPath": str(second)}],
+                "wise@two": [{"scope": "project", "projectPath": "/b", "installPath": str(second)}],
+            },
+        )
+    elif case == "invalid":
+        metadata = home / ".claude/plugins/installed_plugins.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text("{not json")
+    result = refresh_existing(plugin_root=second, host="claude", home=home)
+    assert result["refreshed"] and result["source"] is None
+    registry = json.loads((location(home) / "installations.json").read_text())
+    assert "source" not in registry["hosts"]["claude"]
+    assert resolve_root(registry, "claude") == second
+
+
+def test_project_scope_source_keeps_project_path(tmp_path: Path) -> None:
+    root = installation(tmp_path / "cache/wise/1", "1")
+    home = tmp_path / "home"
+    _claude_metadata(
+        home,
+        {
+            "wise@wise-claude": [
+                {"scope": "project", "projectPath": "/repo", "installPath": str(root)}
+            ]
+        },
+    )
+    source = plan_setup(plugin_root=root, host="claude", home=home).source
+    assert source is not None and source["project_path"] == "/repo"
+
+
+def test_refresh_from_old_session_keeps_active_source_binding(tmp_path: Path) -> None:
+    from wise_engine.host_setup import refresh_existing
+
+    old = installation(tmp_path / "cache/wise/7.4.0", "7.4.0")
+    new = installation(tmp_path / "cache/wise/7.5.0", "7.5.0")
+    home = tmp_path / "home"
+    key = "wise@wise-claude"
+    _claude_metadata(home, {key: [{"scope": "user", "installPath": str(new)}]})
+    apply_plan(plan_setup(plugin_root=new, host="claude", home=home))
+    registry_path = location(home) / "installations.json"
+    before = registry_path.read_bytes()
+    result = refresh_existing(plugin_root=old, host="claude", home=home)
+    assert not result["refreshed"] and result["loaded_root_active"] is False
+    assert result["plugin_root"] == str(new) and "restart" in result["hint"]
+    assert registry_path.read_bytes() == before
+
+
+def test_other_hosts_never_derive_claude_source(tmp_path: Path) -> None:
+    root = installation(tmp_path / "cache/wise/1", "1")
+    home = tmp_path / "home"
+    _claude_metadata(home, {"wise@wise-claude": [{"scope": "user", "installPath": str(root)}]})
+    assert plan_setup(plugin_root=root, host="codex", home=home).source is None
