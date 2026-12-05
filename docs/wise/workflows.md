@@ -1256,7 +1256,12 @@ Errors come back as `{"error": {code, message, ...}}`. Codes:
 `HARNESS_UNAVAILABLE`, `AUTH_REQUIRED`, `BUDGET_EXCEEDED`,
 `WORKTREE_CREATE_FAILED`,
 `DAEMON_VERSION_MISMATCH`, `NOT_IMPLEMENTED`, `ALREADY_RUNNING`,
-`TOKEN_INVALID`, plus `DAEMON_UNAVAILABLE` from the MCP server itself.
+`TOKEN_INVALID`, plus `DAEMON_UNAVAILABLE` and `STALE_INSTALLATION` from the MCP
+server itself. `STALE_INSTALLATION` comes from `wise_preflight` and `wise_run`
+when the host binding now selects another install than the one this MCP process
+loaded at launch, for example after `claude plugin update`. The error names both
+roots. Reconnect the `wise-engine` server or start a new session. Other tools
+keep working, so runs that already started stay reachable.
 
 ## CLI
 
@@ -1275,7 +1280,7 @@ Python runtime. Standalone session/profile/history/supervision commands use
 | `wait <run_id> [--after] [--timeout-ms]`, `status [run_id]`, `answer <run_id> <gate_id> <value>`, `cancel <run_id> [--reason]`, `resume <run_id>`, `report <run_id>` | Daemon client commands. `report` prints verdicts, units and usage per pool. |
 | `daemon serve\|start\|stop [--now]\|status` | The background daemon. Its handshake id is `<plugin version>+<10-hex sha1 of engine/src>`, so any engine code change (a reinstall, a branch checkout) makes the next client stop the old daemon when idle and start the current code. A long-lived MCP server re-reads that id from disk before every `wise_preflight` / `wise_run`, so a plugin update under an open desktop session also replaces the daemon. |
 | `setup-host --host <host> --plugin-root <path> [--apply]` | Preview or apply managed host registration. |
-| `refresh-host --host <host> --plugin-root <path>` | Refresh an unchanged Wise-owned registration from the loaded skill after upgrade. |
+| `refresh-host --host <host> --plugin-root <path>` | Refresh an unchanged Wise-owned registration from the loaded skill after upgrade. For Claude it also migrates a pinned binding to a `source` binding that follows `installed_plugins.json`. |
 | `host-doctor --host <host>` | Inspect local registration; native host connection requires a separate probe. |
 | `host-rollback <transaction>` | Restore exact prior config bytes if files have not changed. |
 | `nudge <run_id> <step> <message>` | Forward user steering to a running step. |

@@ -451,3 +451,84 @@ async def test_default_module_entry_stdio_handshake_and_tool(root, child):
             process.kill()
             await process.wait()
         await daemon.close()
+
+
+def _install(path: Path, version: str) -> Path:
+    (path / ".claude-plugin").mkdir(parents=True)
+    (path / ".claude-plugin/plugin.json").write_text(
+        json.dumps({"name": "wise", "version": version})
+    )
+    (path / "engine").mkdir()
+    (path / "engine/engine.sh").write_text("#!/bin/sh\n")
+    return path
+
+
+def _registry(home: Path, root: Path) -> None:
+    state = home / ".local/share/wise"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "installations.json").write_text(
+        json.dumps({"version": 1, "hosts": {"claude": {"plugin_root": str(root)}}})
+    )
+
+
+def test_stale_installation_reports_running_and_active_roots(tmp_path):
+    from wise_engine.mcp_server import stale_installation
+
+    old = _install(tmp_path / "cache/7.2.0", "7.2.0")
+    new = _install(tmp_path / "cache/7.4.0", "7.4.0")
+    home = tmp_path / "home"
+    _registry(home, new)
+    env = {"WISE_HOST": "claude"}
+    error = body(stale_installation(env, home=home, plugin_root=old))["error"]
+    assert error["code"] == "STALE_INSTALLATION"
+    assert error["running_root"] == str(old.resolve())
+    assert error["active_root"] == str(new.resolve())
+    assert "7.2.0" in error["message"] and "7.4.0" in error["message"]
+    assert stale_installation(env, home=home, plugin_root=new) is None
+
+
+def test_stale_installation_fails_open(tmp_path):
+    from wise_engine.mcp_server import stale_installation
+
+    old = _install(tmp_path / "old", "1")
+    new = _install(tmp_path / "new", "2")
+    home = tmp_path / "home"
+    assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
+    _registry(home, new)
+    assert stale_installation({}, home=home, plugin_root=old) is None
+    assert (
+        stale_installation(
+            {"WISE_HOST": "claude", "WISE_PLUGIN_ROOT": str(old)}, home=home, plugin_root=old
+        )
+        is None
+    )
+    assert stale_installation({"WISE_HOST": "codex"}, home=home, plugin_root=old) is None
+    (home / ".local/share/wise/installations.json").write_text("{broken")
+    assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
+    for malformed in ('{"version": 1, "hosts": {"claude": {}}}', "null", '{"hosts": null}'):
+        (home / ".local/share/wise/installations.json").write_text(malformed)
+        assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
+
+
+async def test_stale_check_blocks_preflight_and_run_only(root):
+    from wise_engine.mcp_server import error_result
+
+    calls = []
+
+    async def call(method, params, **_):
+        calls.append(method)
+        return []
+
+    server = create_mcp_server(
+        call, version="test", stale=lambda: error_result("STALE_INSTALLATION", "stale")
+    )
+    async with McpClient(server, mode="legacy") as client:
+        for tool, args in [
+            ("wise_preflight", {"workflow": "conductor", "cwd": root, "interactive": False}),
+            ("wise_preflight", {"workflow": "/abs/wf.yaml", "cwd": root, "interactive": True}),
+            ("wise_run", {"workflow": "conductor", "cwd": root}),
+        ]:
+            result = await client.call_tool(tool, args)
+            assert body(result)["error"]["code"] == "STALE_INSTALLATION", tool
+        assert body(await client.call_tool("wise_status", {})) == []
+    assert calls == ["status"]

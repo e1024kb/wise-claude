@@ -50,11 +50,32 @@ not prove it selects the loaded installation. Refresh preserves unrelated host
 settings and refuses a missing or externally modified Wise entry; use explicit
 init setup to review and repair those cases. Recheck init after refresh and
 reconnect session tools if the selected installation changed. Symlink bindings follow the
-selected symlink, without scanning other caches. Claude may instead pass
+selected symlink, without scanning other caches.
+
+A Claude binding is a `source` binding. It names the entry in
+`installed_plugins.json` (`$CLAUDE_CONFIG_DIR/plugins` or `~/.claude/plugins`)
+that installs Wise, so the launcher reads the active `installPath` at each launch.
+A new session after `claude plugin update` gets the new version without a refresh.
+`setup-host` and `refresh-host` derive the source from the loaded root: exactly one
+`wise@<marketplace>` entry must install that root, and a user-scope entry wins over
+project entries. They migrate an older pinned Claude binding the same way. When no
+single entry matches (a `--plugin-dir` root, missing or invalid metadata), the
+binding stays pinned to the loaded root. Explicit setup may instead pass
 `--source '{"path":"/absolute/installed_plugins.json","key":"wise@marketplace","scope":"user"}'`
 with the exact active plugin key and scope. A project binding also requires its
-exact `project_path`. Ambiguous or removed entries fail with a repair message.
+exact `project_path`. Ambiguous or removed entries fail with a repair message at
+launch. When a session loaded an older root than the active source selects,
+`refresh-host` changes nothing and returns `loaded_root_active: false` with a
+hint, and `setup-host` refuses to pin that root. The installed `launcher.py` copy is rewritten only when a refresh
+or setup applies, so an existing pinned binding migrates on the first skill start
+or `/wise-init` after an upgrade to this version.
 Do not apply the Claude metadata format to another host's registry.
+
+A running MCP server keeps the install it loaded at launch. When the binding later
+selects another install, `wise_preflight` and `wise_run` fail with
+`STALE_INSTALLATION` and name both roots. Reconnect the `wise-engine` server (for
+example `/mcp` in Claude Code) or start a new session. Do not work around it with
+the stale server, because its engine code is old too.
 
 ## Use the stable command
 
@@ -599,9 +620,12 @@ last event sequence when switching between MCP and CLI.
 5. Native checks succeed but this session has no tools: reconnect or reload that
    host session, or use the explicit CLI route. Record session tools as unavailable
    until an actual call succeeds.
-6. Tools exist but `DAEMON_UNAVAILABLE` or `DAEMON_VERSION_MISMATCH` returns: inspect
+6. `wise_preflight` or `wise_run` returns `STALE_INSTALLATION`: reconnect the
+   `wise-engine` server or start a new session. Runs that already started stay
+   reachable through `wise_wait` and `wise_status`.
+7. Tools exist but `DAEMON_UNAVAILABLE` or `DAEMON_VERSION_MISMATCH` returns: inspect
    `daemon status` and its log path. Never delete a live socket/lock or kill active
    children to force an upgrade. Let active work finish or follow an explicit cancel
    request; replace an idle old daemon through the supported daemon control.
-7. Engine responds but `AUTH_REQUIRED` returns: show the selected child provider's
+8. Engine responds but `AUTH_REQUIRED` returns: show the selected child provider's
    login command. Conductor registration and optional connector skips remain valid.
