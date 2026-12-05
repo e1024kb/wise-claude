@@ -591,3 +591,41 @@ def test_other_hosts_never_derive_claude_source(tmp_path: Path) -> None:
     home = tmp_path / "home"
     _claude_metadata(home, {"wise@wise-claude": [{"scope": "user", "installPath": str(root)}]})
     assert plan_setup(plugin_root=root, host="codex", home=home).source is None
+
+
+def test_malformed_metadata_entry_keeps_pinned_binding(tmp_path: Path) -> None:
+    root = installation(tmp_path / "cache/wise/1", "1")
+    home = tmp_path / "home"
+    _claude_metadata(
+        home, {"wise@wise-claude": [{"scope": "user", "installPath": str(root)}, None]}
+    )
+    plan = plan_setup(plugin_root=root, host="claude", home=home)
+    assert plan.source is None
+
+
+def test_old_session_project_entry_cannot_replace_active_user_source(tmp_path: Path) -> None:
+    from wise_engine.host_setup import refresh_existing
+
+    old = installation(tmp_path / "cache/wise/7.4.0", "7.4.0")
+    new = installation(tmp_path / "cache/wise/7.5.0", "7.5.0")
+    home = tmp_path / "home"
+    key = "wise@wise-claude"
+    _claude_metadata(home, {key: [{"scope": "user", "installPath": str(new)}]})
+    apply_plan(plan_setup(plugin_root=new, host="claude", home=home))
+    _claude_metadata(
+        home,
+        {
+            key: [
+                {"scope": "user", "installPath": str(new)},
+                {"scope": "project", "projectPath": "/repo", "installPath": str(old)},
+            ]
+        },
+    )
+    registry_path = location(home) / "installations.json"
+    before = registry_path.read_bytes()
+    result = refresh_existing(plugin_root=old, host="claude", home=home)
+    assert result["loaded_root_active"] is False and result["plugin_root"] == str(new)
+    assert registry_path.read_bytes() == before
+    with pytest.raises(SetupError, match="not the active install"):
+        plan_setup(plugin_root=old, host="claude", home=home)
+    assert not refresh_existing(plugin_root=new, host="claude", home=home)["refreshed"]

@@ -84,7 +84,7 @@ def stale_installation(
     running = (plugin_root or PLUGIN_ROOT).resolve()
     try:
         active = resolve_root(json.loads(registry.read_text()), host).resolve()
-    except (OSError, ValueError, LaunchError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, LaunchError):
         return None
     if active == running:
         return None

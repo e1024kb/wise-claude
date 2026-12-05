@@ -42,7 +42,7 @@ def resolve_root(registry: dict[str, Any], host: str | None = None) -> Path:
             if len(matches) != 1:
                 raise ValueError("active installation is ambiguous or missing")
             return validate_root(matches[0]["installPath"])
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise LaunchError(
                 "Active Wise install metadata changed; refresh with /wise-init"
             ) from error

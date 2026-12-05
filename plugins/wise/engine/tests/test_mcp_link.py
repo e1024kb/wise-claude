@@ -505,6 +505,9 @@ def test_stale_installation_fails_open(tmp_path):
     assert stale_installation({"WISE_HOST": "codex"}, home=home, plugin_root=old) is None
     (home / ".local/share/wise/installations.json").write_text("{broken")
     assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
+    for malformed in ('{"version": 1, "hosts": {"claude": {}}}', "null", '{"hosts": null}'):
+        (home / ".local/share/wise/installations.json").write_text(malformed)
+        assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
 
 
 async def test_stale_check_blocks_preflight_and_run_only(root):

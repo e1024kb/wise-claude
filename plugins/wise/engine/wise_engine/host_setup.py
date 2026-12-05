@@ -74,11 +74,19 @@ def claude_plugins_metadata(home: Path) -> Path:
 
 
 def _selects(source: dict[str, Any], root: Path) -> bool:
+    selected = _active_source_root({"source": source})
+    return selected is not None and selected.resolve() == root.resolve()
+
+
+def _active_source_root(binding: Any) -> Path | None:
+    """Return the install that a saved Claude source selects, or None."""
+    source = binding.get("source") if isinstance(binding, dict) else None
+    if not source:
+        return None
     try:
-        selected = resolve_root({"hosts": {"claude": {"source": source}}}, "claude")
-    except LaunchError:
-        return False
-    return selected.resolve() == root.resolve()
+        return resolve_root({"hosts": {"claude": {"source": source}}}, "claude")
+    except (LaunchError, AttributeError):
+        return None
 
 
 def detect_claude_source(root: Path, home: Path) -> dict[str, Any] | None:
@@ -300,18 +308,13 @@ def plan_setup(
     original = read(registry_path)
     registry = json.loads(original) if original else {"version": 1, "hosts": {}}
     if host == "claude" and source is None:
+        active = _active_source_root(registry.get("hosts", {}).get(host))
+        if active is not None and active.resolve() != root.resolve():
+            raise SetupError(
+                f"The loaded root {root} is not the active install {active}; "
+                "start a new session to load the active install"
+            )
         source = detect_claude_source(root, home)
-        existing = registry["hosts"].get(host, {}).get("source")
-        if source is None and existing:
-            try:
-                active = resolve_root(registry, host)
-            except LaunchError:
-                active = None
-            if active is not None and active.resolve() != root.resolve():
-                raise SetupError(
-                    f"The loaded root {root} is not the active install {active}; "
-                    "start a new session to load the active install"
-                )
     binding: dict[str, Any] = {"plugin_root": str(root)}
     if source is not None:
         binding["source"] = source
@@ -552,26 +555,21 @@ def refresh_existing(
         ) from error
     version = json.loads((root / ".claude-plugin/plugin.json").read_text()).get("version")
     source = binding.get("source")
-    if host == "claude" and not (source and _selects(source, root)):
-        detected = detect_claude_source(root, home)
-        if detected is not None:
-            source = detected
-        elif source:
-            try:
-                active = resolve_root(registry, host)
-            except LaunchError:
-                active = None
-            if active is not None:
-                return {
-                    "refreshed": False,
-                    "transaction": None,
-                    "plugin_root": str(active),
-                    "loaded_root_active": False,
-                    "hint": (
-                        f"The loaded root {root} is not the active install {active}; "
-                        "start a new session to load the active install"
-                    ),
-                }
+    if host == "claude":
+        active = _active_source_root(binding)
+        if active is None:
+            source = detect_claude_source(root, home) or source
+        elif active.resolve() != root.resolve():
+            return {
+                "refreshed": False,
+                "transaction": None,
+                "plugin_root": str(active),
+                "loaded_root_active": False,
+                "hint": (
+                    f"The loaded root {root} is not the active install {active}; "
+                    "start a new session to load the active install"
+                ),
+            }
     if (
         binding["plugin_root"] == str(root)
         and binding.get("install_version") == version
