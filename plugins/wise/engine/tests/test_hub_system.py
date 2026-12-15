@@ -800,14 +800,22 @@ async def test_one_wake_per_minute(root):
         await alpha.call("publish", to="session/beta", body="x")
         assert (await beta.call("watch"))["wake"] is True
         endpoint = service.hub._by_name("beta")["id"]
+        real, waits = service._wait, []
+
+        async def counted(*args):
+            waits.append(args)
+            await real(*args)
+
+        service._wait = counted
         again = asyncio.create_task(beta.call("watch"))
         try:
-            await wait_for(lambda: endpoint in service._watchers)
-            for _ in range(5):
+            await wait_for(lambda: len(waits) == 1)
+            for count in range(2, 7):
                 clock.advance(10)
                 service._changed(endpoint)
-                await asyncio.sleep(0.05)
-            assert not again.done()
+                # The watcher looked at the new time: it waits again, or it ended too early.
+                await wait_for(lambda count=count: len(waits) == count or again.done())
+                assert not again.done()
             clock.advance(11)
             service._changed(endpoint)
             assert (await asyncio.wait_for(again, 5))["wake"] is True
@@ -1240,19 +1248,30 @@ async def test_comm_off_reports_a_hub_that_stays(root, monkeypatch):
     assert not (Path(root) / "wise" / "hub" / "enabled").exists()
 
 
-async def test_a_cancelled_wait_leaves_no_event(root):
+async def test_a_cancelled_wait_leaves_no_event(monkeypatch):
     from types import SimpleNamespace
 
     from wise_engine.hub.server import HubService
 
+    real, cleaning, release = asyncio.gather, asyncio.Event(), asyncio.Event()
+
+    async def held(*tasks, **options):
+        cleaning.set()
+        await release.wait()
+        return await real(*tasks, **options)
+
     service = SimpleNamespace(_events={})
     ctx = SimpleNamespace(signal=asyncio.Event())
     wait = asyncio.create_task(HubService._wait(service, "e1", 30, ctx))
-    await asyncio.sleep(0)
-    for event in service._events["e1"]:
-        event.set()
-    while service._events:
-        await asyncio.sleep(0)
-    wait.cancel()
-    await asyncio.gather(wait, return_exceptions=True)
-    assert service._events == {}
+    await wait_for(lambda: bool(service._events))
+    monkeypatch.setattr(asyncio, "gather", held)
+    try:
+        for event in service._events["e1"]:
+            event.set()
+        await asyncio.wait_for(cleaning.wait(), 5)
+        wait.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await wait
+        assert service._events == {}
+    finally:
+        release.set()

@@ -690,6 +690,7 @@ class Hub:
 
     def touch(self, endpoint_id: str, *, activity: bool = True, busy: bool | None = None) -> None:
         """Renew the lease of an endpoint. Any contact from the session counts."""
+        self._sync_clock()
         now = self.clock.now()
         if endpoint_id not in self._lease and endpoint_id not in self._activity:
             row = self.db.execute(
@@ -1309,6 +1310,7 @@ class Hub:
                     and delivery["state"] == "delivered"
                     and message["ack_mode"] == "delivered"
                     and not peek
+                    and not receipt
                 ):
                     self._close_delivery(delivery, "processed", "read", None)
                     delivery = db.execute(

@@ -162,15 +162,18 @@ No test needs a harness. CI runs them on Linux with Python 3.11.
 Checked by hand on Claude Code 2.1.346: the hooks load, `SessionStart`,
 `UserPromptSubmit` and `PostToolBatch` add context, the `PreToolUse`
 matcher fires, `Stop` holds a session that owes a reply, and the hook and
-the MCP process of one session share one endpoint.
+the MCP process of one session share one endpoint. `wake` starts a turn in
+an idle session. A subagent gets a denial. The address stays the same after
+`/clear` and `/compact`. A session that `--resume` starts gets a new address.
 
-Not checked on a real harness: the `wake` setting, a subagent, `/clear`,
-compaction, `--resume`, and each harness other than Claude Code. Those
+Not checked on a real harness: each harness other than Claude Code. Those
 harnesses have the tools and the command line, not the hooks.
 
 ## Limits
 
 - One machine and one operating system user. No network transport.
+- The wake watcher starts at the end of a turn. A session that had no turn
+  yet, also after `--resume`, does not wake.
 - A new process that resumes an old session gets a new endpoint and a new
   name. The old name stays `unreachable` for 10 minutes.
 - Each session lists the 12 `wise_comm_*` tools also while messaging is

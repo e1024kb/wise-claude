@@ -1050,3 +1050,24 @@ def test_a_reply_with_an_old_claim_epoch_is_refused(world):
     )
     assert code(lambda: reply(epoch)) == "SUPERSEDED"
     assert reply(epoch + 1)["to"] == "session/parent"
+
+
+def test_a_second_read_by_id_also_waits_for_the_receipt(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="x" * 9000)["message_id"]
+    header = world.hub.fetch(b, budget=core.HOOK_BUDGET, receipt=True)
+    assert "receipt" not in header and "body" not in header["messages"][0]
+    state = lambda: world.hub.status(a, message)["receivers"][0]["state"]  # noqa: E731
+    read = world.hub.fetch(b, message_id=message, receipt=True)
+    assert len(read["messages"][0]["body"]) == 9000 and state() == "delivered"
+    world.hub.received(b, **read["receipt"])
+    assert state() == "processed"
+
+
+def test_activity_after_a_clock_jump_keeps_the_new_time(world):
+    a = world.session("a")
+    for jump in (3600, -3600):
+        world.clock.sleep(jump)
+        world.hub.touch(a)
+        assert world.hub._activity[a] == world.clock.now()
+        assert world.hub._lease[a] == world.clock.now() + core.LEASE_S
