@@ -75,6 +75,13 @@ Current actions (all standalone):
   pre-flight asks worktree, harness, per-provider permission floor, model and effort instead.
   Budget only — model tiers, optional-step scope, panel size, retry
   caps; NEVER correctness rules.
+- `/wise-communicator` - Wise messaging between sessions on one machine:
+  turn it on or off, show the connected sessions, send or ask through the
+  session's communicator. The hub `wise-hubd` (`engine/wise_engine/hub/`)
+  is a separate daemon; the `wise_comm_*` tools live in the `wise-engine`
+  MCP server; `hooks/comm.sh` pushes messages into a session. Off by
+  default. Contract: `references/communicator.md`; design and security
+  model: `docs/wise/messaging.md`.
 - `/wise-fork` — reorient a forked session. Inherited context becomes
   read-only background; every in-flight task, plan, and promise from
   before the fork is dropped (the original session owns them);
@@ -219,13 +226,15 @@ plugins/wise/
 │   ├── pyproject.toml              # Python metadata and pinned dependencies
 │   ├── wise_engine/                # defs (YAML v2 schema), scheduler, executor, ledger, daemon, mcp,
 │   │   │                           #   unit-mcp, channel, resolve, render, preflight, migrate, auth, conductor
+│   │   ├── hub/                    # Wise messaging: core (store, routing, timers), server (wise-hubd), link, tools, hookcli, cli
 │   │   ├── adapters/               # claude, codex, cursor-agent, gemini, grok + clean-env spawn
 │   │   ├── steps/                  # agent, bash, gate step runners
 │   │   ├── phases/                 # unit pipeline phases (claim, worktree, model phases, push, pr, ...)
 │   │   └── prompts/units/          # the model-phase prompt templates + schemas
 │   └── tests/                      # pytest suite; just check includes Ruff and mypy
-├── hooks/                          # the two sanctioned hooks (see CONTRIBUTING §2.4)
-│   ├── hooks.json                  # auto-discovered; registers SessionEnd, SessionStart, SubagentStart
+├── hooks/                          # the three sanctioned hooks (see CONTRIBUTING §2.4)
+│   ├── hooks.json                  # auto-discovered; registers the three hooks
+│   ├── comm.sh                     # Wise messaging push path (off by default: one file test in bash, then exit; stdlib-only hookcli.py; exit 0)
 │   ├── session-end-ingest.sh       # SessionEnd → insights.py ingest (stdlib-only, exit 0, no LLM)
 │   └── session-start-style.sh      # SessionStart/SubagentStart → fixed ASD-STE100 context (bash only, exit 0, WISE_STE=off opts out)
 ├── output-styles/
@@ -261,6 +270,7 @@ plugins/wise/
 │   ├── branch-naming.md            # the ticket = branch-name rule
 │   ├── epic-expansion.md           # epic -> child item specs (DAG edges, serialize keys, repo); read by the ticket-auto / ticket-plan expand-tickets steps
 │   ├── init-check.md               # shared init-registry fast-path protocol
+│   ├── communicator.md             # the contract between a session and Wise messaging (rules, addresses, tools); read by /wise-communicator
 │   ├── profile-read.md             # session token-budget profile read (silent degrade to medium); read by profile-sensitive skills
 │   ├── dispatch.md                 # the --on routine: run a skill's procedure as a headless child of any harness (engine.sh models + dispatch); read by the pr-create / simplify -auto skills and wise-exec-on-harness
 │   ├── simplify-pass.md            # canonical per-commit simplify pass (code-simplifier agent or inline)
@@ -287,6 +297,7 @@ plugins/wise/
     ├── wise-feedback/SKILL.md       # file a feedback issue
     ├── wise-exec-on-harness/SKILL.md # run one free-form prompt on any harness (pickers for --on/--model/--effort/--mode)
     ├── wise-profile/SKILL.md        # session token-budget profile (low|medium|max; budget only, never correctness)
+    ├── wise-communicator/SKILL.md   # Wise messaging: on/off, status, send or ask through the communicator
     ├── wise-fork/SKILL.md           # reorient a forked session (context = background; pre-fork work dropped)
     ├── wise-report/SKILL.md         # verified session status report (ref-coded, evidence-tagged; --full / --save)
     ├── wise-insights-mine/SKILL.md  # self-improvement loop: mine sessions → draft skills
@@ -330,10 +341,11 @@ addressable as `subagent_type: wise:<name>`. It is a deliberate part of
 the plugin's design (Claude children spawned by the workflow engine
 delegate to it); adding or editing a role follows the procedure in
 `AGENTS.md`. A
-`hooks/` directory IS present, holding **two** sanctioned hooks — the
-SessionEnd insights-ingest hook (`hooks/session-end-ingest.sh`) and the
+`hooks/` directory IS present, holding **three** sanctioned hooks — the
+SessionEnd insights-ingest hook (`hooks/session-end-ingest.sh`), the
 SessionStart / SubagentStart writing-style hook
-(`hooks/session-start-style.sh`), both registered in `hooks/hooks.json`.
+(`hooks/session-start-style.sh`) and the Wise messaging hook
+(`hooks/comm.sh`, off by default), all registered in `hooks/hooks.json`.
 They are the documented exceptions to the no-hooks default; their
 rationale and hard constraints live in `CONTRIBUTING.md`
 [§2.4](../../CONTRIBUTING.md#24-hooks). No other hook may be added
@@ -426,6 +438,12 @@ one-liners below are the rule, not the argument for it.
   `<conductor-id>/state.json` per conductor (setup, `ticket-auto`
   answers, ledger) and `project.json` (per-project rules), written by
   `wise-helpers.py conductor` through `wise_data_root()`.
+  (g) the **message hub store** under `~/.local/share/wise/hub/`
+  (`hub.db`, `settings.json`, the `enabled` marker), with the socket,
+  lock and log of `wise-hubd` beside the engine daemon's. Written only
+  by the hub and by `engine.sh comm on|off|set`, through
+  `wise_data_root()`. Per user, not per workspace: sessions of all
+  projects share one hub.
   New per-user persistent state
   that doesn't fit `${CLAUDE_PLUGIN_DATA}` MUST route through the
   `wise_data_root()` helper in `engine/wise_engine/paths.py` — never
@@ -450,6 +468,13 @@ one-liners below are the rule, not the argument for it.
   context - the engine's `detectProject` derives them from the run
   `cwd` (`project-selection: current`). There is no `projects.yaml`
   and no skill that writes one.
+- **Wise messaging is off by default and stays local.** The hub never
+  opens a network socket. While `hub/enabled` is absent, `hooks/comm.sh`
+  exits after one file test and no hub runs. The hub takes a caller's
+  identity from the socket peer, never from the call; the test-only
+  identity switch exists only in the test fixture, never in `hub serve`.
+  `commands` and `wake` stay opt-in. The hook client
+  (`hub/hookcli.py`) is standard library only and never starts the hub.
 - **`allowed-tools` in each skill is narrowly scoped.** Expanding it
   should be a deliberate decision, not an incidental fix-up.
 - **Portable skills load before selecting a model.** Keep preferred model

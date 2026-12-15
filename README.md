@@ -4,7 +4,7 @@
 > workflow engine that runs multi-step jobs across several AI coding CLIs, and
 > ready-made pipelines that take a ticket all the way to a merged PR.
 
-![version](https://img.shields.io/badge/version-7.5.0-blue)
+![version](https://img.shields.io/badge/version-7.6.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational)
 
@@ -107,6 +107,7 @@ the [plugin README](plugins/wise/README.md#commands).
 | Autonomous building blocks | `/wise-pr-create-auto`, `/wise-pr-watch-auto`, `/wise-implement-plan-auto`, `/wise-simplify-auto` | Prompt-free variants of the commands above. They never stop to ask, so pipelines can chain them. |
 | Other harnesses | `/wise-exec-on-harness` | Run one prompt on `codex`, `cursor`, `gemini` or `grok` from inside your current session. |
 | Session tools | `/wise-report`, `/wise-fork`, `/wise-profile`, `/wise-supervise` | Verified status reports, clean restarts after a session fork, token-budget profiles, and a watchdog for background agent teams. |
+| Messaging | `/wise-communicator` | Let sessions on this machine send each other info, context and requests through a local hub, with receipts. Off by default. See [Wise messaging](docs/wise/messaging.md). |
 | Self-improvement | `/wise-insights-mine`, `/wise-insights-refine`, `/wise-insights-reset` | Find tasks you repeat across sessions and turn them into personal skills, with your approval. Fully local. |
 | Workflows | `/wise-workflow-run`, `-create`, `-list`, `-status`, `-resume`, `-remove` | Run, build and manage workflows. See [Workflows](#workflows). |
 | Extending wise | `/wise-skills-create`, `/wise-skills-edit` | Scaffold or edit wise skills. |
