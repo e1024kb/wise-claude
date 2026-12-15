@@ -20,6 +20,8 @@ CONNECT_S = 0.15
 BUDGET_S = {"SessionStart": 2.5, "Stop": 1.0, "Watch": 0.0}
 DEFAULT_BUDGET_S = 0.3
 SKIP_S = 30.0
+WATCH_RETRIES = 120
+WATCH_RETRY_S = 5.0
 WAKE_LINE = "Wise messaging: this session has new messages. Call wise_comm_read."
 SUBAGENT_LINE = (
     "[Wise messaging] The parent session owns the communicator. A subagent does not read, "
@@ -27,7 +29,7 @@ SUBAGENT_LINE = (
 )
 SUBAGENT_DENIED = re.compile(
     r"wise_comm_(publish|request|reply|ack|claim|join|subscribe|unsubscribe|read|await_reply|"
-    r"spawn_token)$"
+    r"invite|spawn_token)$"
 )
 
 
@@ -140,7 +142,7 @@ def run(event: str, payload: dict[str, Any], env: dict[str, str]) -> int:
     if subagent:
         return 0
     skip = root / "hook-skip"
-    if event != "SessionStart":
+    if event not in ("SessionStart", "Watch"):
         try:
             if time.time() - skip.stat().st_mtime < SKIP_S:
                 return 0
@@ -165,10 +167,21 @@ def run(event: str, payload: dict[str, Any], env: dict[str, str]) -> int:
                     return 0
             except (OSError, ValueError):
                 return 0
-            answer = hub_call(env, "watch", params, None, 2.0)
-            if answer and answer.get("wake"):
-                sys.stderr.write(WAKE_LINE + "\n")
-                return 2
+            # The watcher stays while the hub is away: a hub restart must not end the wake path.
+            lost = 0
+            while lost < WATCH_RETRIES:
+                try:
+                    answer = hub_call(env, "watch", params, None, 2.0)
+                except (OSError, ValueError):
+                    lost += 1
+                    time.sleep(WATCH_RETRY_S)
+                    if not (root / "enabled").exists():
+                        return 0
+                    continue
+                if answer and answer.get("wake"):
+                    sys.stderr.write(WAKE_LINE + "\n")
+                    return 2
+                return 0
             return 0
         budget = BUDGET_S.get(event, DEFAULT_BUDGET_S)
         try:

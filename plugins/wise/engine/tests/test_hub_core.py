@@ -617,7 +617,7 @@ def test_retention_and_purge(world):
     a, b = world.session("a"), world.session("b")
     message = world.hub.publish(a, to="session/b", body="x")["message_id"]
     world.hub.fetch(b)
-    assert world.hub.purge() == {"bodies_deleted": 1}
+    assert world.hub.purge() == {"bodies_deleted": 1, "old_copies_deleted": 0}
     assert world.hub.trace(message)["audit"][0]["kind"] == "publish"
     assert world.hub.overview()["endpoints"][0]["name"] == "a"
     assert world.hub.log_rows()[0]["kind"] == "join"
@@ -625,3 +625,144 @@ def test_retention_and_purge(world):
     world.hub.tick()
     world.step(700, alive=(a, b))
     assert code(lambda: world.hub.status(a, message)) == "UNKNOWN_MESSAGE"
+
+
+def test_command_and_request_close_only_with_an_ack_or_a_reply(world):
+    parent, peer = world.session("parent"), world.session("peer")
+    child = world.child(parent, "kid")
+    for options in ({"type": "command"}, {"expects_reply": True}):
+        send = lambda options=options: world.hub.publish(  # noqa: E731
+            parent, to="session/kid", body="x", ack_mode="delivered", **options
+        )
+        assert code(send) == "BAD_ACK_MODE"
+    message = world.hub.publish(parent, to="session/kid", body="run", type="command")["message_id"]
+    world.hub.fetch(child)
+    reply = lambda: world.hub.publish(child, body="done", in_reply_to=message)  # noqa: E731
+    assert code(reply) == "NOT_CLAIMED"
+    world.hub.claim(child, message)
+    world.step(core.CLAIM_LEASE_S + 5, alive=(parent, peer))
+    assert code(reply) == "SUPERSEDED"
+    world.hub.touch(child)
+    world.hub.claim(child, message)
+    assert reply()["to"] == "session/parent"
+
+
+def test_an_observer_cannot_keep_a_request_open(world):
+    asker, member, watcher = (world.session(name) for name in ("asker", "member", "watcher"))
+    world.hub.subscribe(watcher, "topic/build", "observe")
+    only_observers = lambda: world.hub.publish(  # noqa: E731
+        asker, to="topic/build/linux", body="who?", expects_reply=True
+    )
+    assert code(only_observers) == "NO_RECEIVERS"
+    assert world.hub.publish(asker, to="topic/build/linux", body="fyi")["observers"] == 1
+    world.hub.subscribe(member, "topic/build/linux")
+    message = only_observers()["message_id"]
+    world.hub.fetch(member)
+    world.hub.ack(member, message, status="failed", note="cannot")
+    assert world.hub.status(asker, message)["request"] == "failed"
+
+
+def test_purge_removes_every_copy_of_the_bodies(world):
+    a = world.session("a")
+    world.session("b")
+    world.hub.publish(a, to="session/b", body="secret-body-text " * 50)
+    world.hub.backup()
+    store = Path(world.hub.db_path)
+    damaged = store.with_name(store.name + ".damaged-1")
+    damaged.write_bytes(b"secret-body-text")
+    assert b"secret-body-text" in Path(str(store) + ".bak").read_bytes()
+    assert world.hub.purge()["old_copies_deleted"] == 1
+    assert not damaged.exists()
+    for copy in store.parent.glob("hub.db*"):
+        assert b"secret-body-text" not in copy.read_bytes(), copy.name
+
+
+def test_a_locked_store_is_not_reset(world, monkeypatch):
+    a, b = world.session("a"), world.session("b")
+    world.hub.publish(a, to="session/b", body="keep me")
+    world.hub.close()
+
+    def locked(self):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Hub, "_connect", locked)
+        with pytest.raises(sqlite3.OperationalError):
+            world.open()
+    assert not list((world.root / "hub").glob("*.damaged-*"))
+    world.hub = world.open()
+    assert world.hub.reset_reason is None
+    assert world.hub.fetch(b)["messages"][0]["body"] == "keep me"
+
+
+def test_group_retry_skips_the_sender_and_keeps_the_message_open(world):
+    a, b = world.session("a"), world.session("b")
+    world.hub.subscribe(a, "group/pair")
+    world.hub.subscribe(b, "group/pair")
+    sent = world.hub.publish(a, to="group/pair", body="job", ack_mode="processed")
+    assert sent["receivers"][0]["name"] == "b"
+    world.hub.fetch(b)
+    world.step(core.ACK_WAIT_S + 2, alive=(a, b))
+    states = world.hub.status(a, sent["message_id"])["receivers"]
+    assert [(entry["name"], entry["state"]) for entry in states] == [("b", "stored")]
+    c = world.session("c")
+    world.hub.subscribe(c, "group/pair")
+    world.hub.fetch(b)
+    world.step(core.ACK_WAIT_S + 2, alive=(a, b, c))
+    states = world.hub.status(a, sent["message_id"])["receivers"]
+    assert [(entry["name"], entry["state"]) for entry in states] == [
+        ("b", "reassigned"),
+        ("c", "stored"),
+    ]
+    closed = world.hub.db.execute(
+        "SELECT closed_at FROM messages WHERE id=?", (sent["message_id"],)
+    ).fetchone()[0]
+    assert closed is None
+
+
+def test_file_part_names_and_size_limit(world, monkeypatch):
+    a, b = world.session("a"), world.session("b")
+    spaced = world.root / "proj" / "my notes.md"
+    spaced.write_text("hello")
+    assert "%20" in spaced.as_uri()
+    world.hub.publish(a, to="session/b", body="see", parts=[{"uri": spaced.as_uri()}])
+    assert world.hub.fetch(b)["messages"][0]["parts"][0]["size"] == 5
+    monkeypatch.setattr(core, "MAX_PART", 4)
+    too_big = lambda: world.hub.publish(  # noqa: E731
+        a, to="session/b", body="see", parts=[{"uri": spaced.as_uri()}]
+    )
+    assert code(too_big) == "BAD_PARTS"
+
+
+def test_a_time_gap_does_not_move_a_deadline_from_after_the_gap(world):
+    a = world.session("a")
+    world.session("b")
+    old = world.hub.publish(a, to="session/b", body="old?", expects_reply=True)["message_id"]
+    world.clock.sleep(100)
+    new = world.hub.publish(
+        a, to="session/b", body="new?", expects_reply=True, request_deadline_s=10
+    )["message_id"]
+    world.hub.tick()
+    rows = {
+        row["id"]: row["reply_deadline"] - row["created_at"]
+        for row in world.hub.db.execute("SELECT id, reply_deadline, created_at FROM messages")
+    }
+    assert rows[new] == pytest.approx(10)
+    assert rows[old] == pytest.approx(core.REQUEST_DEADLINE_S + 100)
+
+
+def test_a_rejected_command_tells_the_waiting_receiver(world):
+    parent, peer = world.session("parent"), world.session("peer")
+    child = world.child(parent, "kid")
+    world.changed.clear()
+    assert code(lambda: world.hub.publish(peer, to="session/kid", body="x", type="command")) == (
+        "NOT_ALLOWED"
+    )
+    assert child in world.changed
+
+
+def test_read_by_id_returns_the_state_after_it_closes(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="y" * (core.HOOK_BUDGET + 10))["message_id"]
+    assert world.hub.fetch(b, budget=core.HOOK_BUDGET)["messages"][0]["state"] == "delivered"
+    assert world.hub.fetch(b, message_id=message)["messages"][0]["state"] == "processed"

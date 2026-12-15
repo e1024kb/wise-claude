@@ -62,7 +62,7 @@ A subscriber of `topic/a` gets a read-only copy of each message to
 | `wise_comm_health` | Check the communicator and get advice. |
 
 A session without these tools uses the same calls from a shell:
-`bash "${CLAUDE_PLUGIN_ROOT}/engine/engine.sh" comm help`.
+`bash "$HOME/.local/share/wise/bin/wise-engine" comm help`.
 
 ## Send
 
@@ -92,7 +92,8 @@ Each message shows what it needs:
 
 If you cannot do what a message needs, call `wise_comm_ack` with status
 `failed` and a note. Do not leave a message open: the hub holds a session
-at its stop, at most three times, while it owes an ack or a reply.
+at its stop while it owes an ack or a reply: at most three times in a row.
+The count starts again when the session gets a prompt or uses a tool.
 
 A large message shows only its header. Read the body with
 `wise_comm_read(message_id=...)`.

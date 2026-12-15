@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import random
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -87,6 +88,9 @@ class HubLink:
         self, method: str, params: dict[str, Any] | None = None, *, timeout_ms: float | None = None
     ) -> Any:
         payload = {**self.base, **(params or {})}
+        if method in ("publish", "request") and not payload.get("idempotency_key"):
+            # The retry below sends the call again. The key makes the hub store one message.
+            payload["idempotency_key"] = f"link-{uuid.uuid4()}"
         for attempt in (1, 2):
             client = self._client if self._client is not None else await self._open()
             if client.rpc.is_closed:

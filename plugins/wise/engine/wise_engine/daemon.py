@@ -199,9 +199,13 @@ def acquire_lock(lock_path: str, name: str = "wise-engined") -> None:
                 f"{name} already running (pid {holder}, lock {lock_path})",
                 holder,
             )
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, f"{os.getpid()}\n{LOCK_MARK}\n".encode(), 0)
-        os.fsync(fd)
+        try:
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, f"{os.getpid()}\n{LOCK_MARK}\n".encode(), 0)
+            os.fsync(fd)
+        except OSError as error:
+            os.close(fd)
+            raise DaemonError("LOCK_FAILED", f"cannot write {lock_path}: {error}") from error
         stale = _LOCK_FDS.pop(lock_path, None)
         if stale is not None:
             os.close(stale)

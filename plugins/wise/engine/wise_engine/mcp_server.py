@@ -31,6 +31,7 @@ from .client import Client, ConnectError, connect, ensure_daemon
 from .host_watch import HostWatch
 from .hub.link import CALL_HEADROOM_MS as COMM_HEADROOM_MS
 from .hub.link import HubLink
+from .hub.render import frame
 from .hub.tools import COMM_TOOL_NAMES, COMM_TOOLS
 from .protocol import RPC_CLIENT_DISCONNECTED
 from .version import plugin_version, source_build_id
@@ -576,7 +577,7 @@ async def _comm_call(name: str, args: dict[str, Any], comm: HubLink) -> CallTool
                 "BAD_TARGET", "wise_comm_request needs `to` and `body`, or `message_id`"
             )
     try:
-        return ok_result(await comm.call(method, args, timeout_ms=timeout_ms))
+        return ok_result(frame(await comm.call(method, args, timeout_ms=timeout_ms)))
     except DaemonUnavailableError as error:
         return error_result("COMMUNICATOR_UNHEALTHY", str(error), hint=COMM_UNHEALTHY_HINT)
     except RpcError as error:

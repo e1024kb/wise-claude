@@ -104,7 +104,7 @@ class HubService:
         self._trust = trust_hello_anchor
         self._tick_s = tick_s
         self.peers: dict[int, Peer] = {}
-        self._events: dict[str, asyncio.Event] = {}
+        self._events: dict[str, set[asyncio.Event]] = {}
         self._watchers: dict[str, Peer] = {}
         self._last_wake: dict[str, float] = {}
         self._orphans: list[tuple[int, str, float]] = []
@@ -128,12 +128,12 @@ class HubService:
         return read_settings(data_root=self.data_root)
 
     def _changed(self, endpoint: str) -> None:
-        event = self._events.get(endpoint)
-        if event is not None:
+        for event in self._events.get(endpoint, ()):
             event.set()
 
     def _gone(self, endpoint: str) -> None:
         self._changed(endpoint)
+        self._last_wake.pop(endpoint, None)
         watcher = self._watchers.pop(endpoint, None)
         if watcher is not None and watcher.connection is not None:
             self._retire(watcher)
@@ -224,8 +224,9 @@ class HubService:
         return settings
 
     async def _wait(self, endpoint: str, seconds: float, ctx: CallContext) -> None:
-        event = self._events.setdefault(endpoint, asyncio.Event())
-        event.clear()
+        # Each wait has its own event. One wait cannot clear the notice of another wait.
+        event = asyncio.Event()
+        self._events.setdefault(endpoint, set()).add(event)
         waits = [asyncio.create_task(event.wait()), asyncio.create_task(ctx.signal.wait())]
         try:
             await asyncio.wait(waits, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
@@ -233,6 +234,11 @@ class HubService:
             for task in waits:
                 task.cancel()
             await asyncio.gather(*waits, return_exceptions=True)
+            waiting = self._events.get(endpoint)
+            if waiting is not None:
+                waiting.discard(event)
+                if not waiting:
+                    self._events.pop(endpoint, None)
 
     # ----- handlers --------------------------------------------------------
 
@@ -348,8 +354,16 @@ class HubService:
     async def request(self, params: dict[str, Any], ctx: CallContext) -> Any:
         self._require_enabled()
         endpoint = self._endpoint(params, ctx)
+        self._wait_s(params)
         sent = self._publish(endpoint, params, expects_reply=True)
         return await self._reply_wait(endpoint, sent["message_id"], params, ctx, sent)
+
+    @staticmethod
+    def _wait_s(params: dict[str, Any], default: float = 30) -> float:
+        try:
+            return min(max(0.0, float(params.get("wait_s", default))), WAIT_MAX_S)
+        except (TypeError, ValueError):
+            raise HubError("BAD_WAIT", "wait_s is a number of seconds") from None
 
     async def await_reply(self, params: dict[str, Any], ctx: CallContext) -> Any:
         endpoint = self._endpoint(params, ctx)
@@ -364,7 +378,7 @@ class HubService:
         ctx: CallContext,
         sent: dict[str, Any],
     ) -> dict[str, Any]:
-        wait_s = min(max(0.0, float(params.get("wait_s", 30))), WAIT_MAX_S)
+        wait_s = self._wait_s(params)
         deadline = asyncio.get_running_loop().time() + wait_s
         while True:
             reply = self.hub.reply_for(endpoint, message_id)
@@ -374,10 +388,16 @@ class HubService:
             left = deadline - asyncio.get_running_loop().time()
             closed = status.get("request") in ("timeout", "failed")
             if left <= 0 or ctx.signal.is_set() or closed:
+                ended = (
+                    "no receiver can reply; see the receivers"
+                    if status.get("request") == "failed"
+                    else "the reply deadline ended; do not wait. A late reply can still arrive "
+                    "in your context."
+                )
                 return {
                     **status,
                     "reply": None,
-                    "next": "no reply will come; see the receivers"
+                    "next": ended
                     if closed
                     else "the reply arrives in your context, or call wise_comm_request "
                     "with message_id to wait more",
@@ -387,7 +407,7 @@ class HubService:
     async def read(self, params: dict[str, Any], ctx: CallContext) -> Any:
         self._require_enabled()
         endpoint = self._endpoint(params, ctx)
-        wait_s = min(max(0.0, float(params.get("wait_s", 0))), WAIT_MAX_S)
+        wait_s = self._wait_s(params, 0)
         deadline = asyncio.get_running_loop().time() + wait_s
         while True:
             result = self.hub.fetch(
@@ -814,7 +834,9 @@ async def hub_command(argv: list[str], io: Any) -> int:
             return 0
         if args["sub"] == "stop":
             result = await stop_hub(**options)
-            text = "hubd stopped\n" if result["was_running"] else "hubd not running\n"
+            text = "hubd not running\n"
+            if result["was_running"]:
+                text = "hubd stopped\n" if result["stopped"] else "hubd did not stop\n"
             io.out(json.dumps(result, separators=(",", ":")) + "\n" if output_json else text)
             return 0 if result["stopped"] else 1
         if args["sub"] == "status":

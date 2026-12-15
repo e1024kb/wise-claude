@@ -31,7 +31,8 @@ questions in autonomous or otherwise prompt-free procedures.
 Read [the communicator reference](../../references/communicator.md) first.
 It holds the rules, the addresses and the tools. This skill does not repeat it.
 
-The command line of the hub is `bash "${CLAUDE_PLUGIN_ROOT}/engine/engine.sh" comm <command>`.
+The command line of the hub is `bash "$HOME/.local/share/wise/bin/wise-engine" comm <command>`
+(the installed launcher; `CLAUDE_PLUGIN_ROOT` is not set in the host shell).
 It is named `comm` below.
 
 ## Step 1 - read the argument
@@ -53,8 +54,10 @@ messages from other sessions in its context. Only the user decides this.
 1. If the user typed `on`, that is the decision. Otherwise ask one question
    with the active client's question tool: "Turn Wise messaging on for this
    machine?" with the options "Turn on" and "Keep off".
-2. Run `comm on`.
-3. Tell the user these facts in four short lines:
+2. If the answer is "Keep off", stop here. Do not run `comm on` and do not
+   change a setting.
+3. Run `comm on` only after the `on` argument or the "Turn on" answer.
+4. Tell the user these facts in four short lines:
    - Sessions that are open now join at their next prompt. A new session joins at its start.
    - Messages stay on this machine. The hub is a local process with a private socket.
    - Commands from a parent session to its child stay off until `/wise-communicator set commands true`.

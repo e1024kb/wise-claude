@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Any
 
-from .. import procinfo
 from ..client import (
+    kill_daemon,
     Client,
     ConnectError,
     _paths,
@@ -70,14 +69,22 @@ async def ensure_hub(**options: Any) -> Client:
         if domain_code(error) != "HUB_PROTOCOL_MISMATCH":
             raise
         data = error.data if isinstance(error.data, dict) else {}
-        if PROTOCOL <= int(data.get("hub_protocol", 0)) or not await _replace(options):
-            raise domain_error(
-                "HUB_NEWER",
-                "a hub of a newer Wise build runs; reconnect the wise-engine MCP server "
-                "or start a new session to use it",
-                data,
-            ) from error
-        return await ensure_daemon(**options)
+        newer = domain_error(
+            "HUB_NEWER",
+            "a hub of a newer Wise build runs; reconnect the wise-engine MCP server "
+            "or start a new session to use it",
+            data,
+        )
+        if PROTOCOL <= int(data.get("hub_protocol", 0)):
+            raise newer from error
+        await _replace(options)
+        try:
+            # Another caller can have put the right hub there. Ask the hub that listens now.
+            return await ensure_daemon(**options)
+        except RpcError as again:
+            if domain_code(again) != "HUB_PROTOCOL_MISMATCH":
+                raise
+            raise newer from again
     if version_tuple(options["version"]) > version_tuple(client.hello["version"]):
         client.close()
         await _replace(options)
@@ -95,17 +102,19 @@ async def stop_hub(**options: Any) -> dict[str, Any]:
     timeout = options.get("connect_timeout_ms", 2000)
     try:
         client = await connect(**options)
-    except ConnectError:
+    except ConnectError as error:
+        if error.code == "CONNECT_TIMEOUT":
+            # A socket that does not accept in time is not a proof that no hub runs.
+            return {"stopped": False, "was_running": True, "reason": str(error)}
         return {"stopped": True, "was_running": False}
     except RpcError as error:
-        if error.code != RPC_CLIENT_TIMEOUT:
+        # A hub that hangs, or a hub of another protocol, cannot take the shutdown call.
+        if error.code != RPC_CLIENT_TIMEOUT and domain_code(error) != "HUB_PROTOCOL_MISMATCH":
             raise
         pid = await daemon_pid(paths, timeout)
         if pid is None:
             raise
-        info = procinfo.proc_info(pid)
-        await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
-        Path(paths.socket_path).unlink(missing_ok=True)
+        await kill_daemon(paths, pid, "wise-hubd")
         return {"stopped": True, "was_running": True, "killed": True}
     try:
         await client.call("shutdown", {"when": "now", "force": True})

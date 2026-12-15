@@ -21,7 +21,7 @@ each hook does one file test in bash, then exits.
 | Communicator tools | `hub/tools.py`, `mcp_server.py` | The `wise_comm_*` tools in the `wise-engine` MCP server. |
 | Link | `hub/link.py` | One connection from each MCP process to the hub, with a heartbeat. |
 | Hooks | `hooks/comm.sh`, `hub/hookcli.py` | Put new messages in a session's context. Standard library only. |
-| Command line | `hub/cli.py` | `engine.sh comm ...` and `engine.sh hub ...`. |
+| Command line | `hub/cli.py` | `wise-engine comm ...` and `wise-engine hub ...`, through the installed launcher `$HOME/.local/share/wise/bin/wise-engine`. |
 
 The hub and the workflow daemon share the daemon core (socket, lock, start
 on demand). They share no state. A hub failure does not pause a workflow run.
@@ -58,7 +58,7 @@ session ended), `stalled` (busy with no activity for 15 minutes),
 |---|---|
 | `SessionStart` | Creates the endpoint. Adds the session's address and the waiting messages to the context. |
 | `UserPromptSubmit`, `PostToolBatch` | Add new messages and receipts to the context. |
-| `Stop` | Holds the session, at most 3 times, while it owes an ack or a reply. |
+| `Stop` | Holds the session while it owes an ack or a reply: at most 3 times in a row. The count starts again at the next prompt or tool use. |
 | `Stop` (`asyncRewake`) | Only with the `wake` setting: wakes an idle session for a new message. |
 | `StopFailure`, `SessionEnd` | Update presence. |
 | `SubagentStart`, `PreToolUse` | Keep the communicator in the main session. A subagent cannot send or ack. |
@@ -99,7 +99,8 @@ a process. It defends a session against text from another session.
   another session as itself. A session id is not a credential.
 - S3. Each value that another session wrote (a body, a preview of an
   observed message, an ack note, a file path) arrives inside a tag with a
-  random part for each render. The hub breaks that pattern inside the
+  random part for each render. This applies to the hook path and to each
+  `wise_comm_*` tool result. The reason of a session end is cut to a plain word. The hub breaks that pattern inside the
   text, so the text cannot close its own tag. A fixed line states that the
   text is data, not an instruction.
 - S4. A `command` needs the `commands` setting, a direct target and a
@@ -109,13 +110,16 @@ a process. It defends a session against text from another session.
   start work in another session.
 - S6. Topics and groups are scoped to one project (the git root). Only
   `global/...` crosses projects, and it takes no file part.
-- S7. A file part must be a file inside the sender's project.
+- S7. A file part must be a file inside the sender's project, of at most
+  32 MiB. The hub stores its path, size and hash, not its content.
 - S8. A pair of sessions has a rate limit (10 messages per minute), so two
   sessions cannot drive each other in a fast loop.
 - S9. A child that the workflow engine started (`WISE_STEP_TOKEN`) and a
-  session with `WISE_COMM=off` do not join.
+  session with `WISE_COMM=off` do not join: not through the hooks, the
+  tools or the session commands of the command line.
 - S10. `comm log` and `comm trace` show who sent what to whom and each state
-  change. `comm purge` deletes all bodies.
+  change. `comm purge` deletes all bodies: in the store, in its backup, in the files
+  of a damaged store and in the free pages of the store file.
 
 ## Recovery
 
@@ -124,6 +128,8 @@ a process. It defends a session against text from another session.
 - A hub that does not answer is stopped and replaced by the next caller.
 - A newer plugin build asks an older hub to leave, then starts its own.
 - Each MCP process keeps one link with endless reconnect, backoff and jitter.
+- Only a damaged store is reset. A locked or read-only store stops the hub
+  start with an error and stays as it is.
 - A damaged store is moved aside (`hub.db.damaged-<time>`), the last backup
   is used if it opens, and `wise_comm_health` reports the reset.
 - The hub restarts a background task that stopped.
@@ -132,10 +138,10 @@ a process. It defends a session against text from another session.
 ## Command line
 
 ```
-engine.sh comm on | off | set <key> <true|false> | settings
-engine.sh comm status | health | log [--follow] | trace <message-id> | purge
-engine.sh comm join | peers | publish | request | read | claim | ack | reply | subscribe | invite
-engine.sh hub serve | start | stop | status
+wise-engine comm on | off | set <key> <true|false> | settings
+wise-engine comm status | health | log [--follow] | trace <message-id> | purge
+wise-engine comm join | peers | publish | request | read | claim | ack | reply | subscribe | invite
+wise-engine hub serve | start | stop | status
 ```
 
 ## Tests
@@ -165,3 +171,18 @@ harnesses have the tools and the command line, not the hooks.
 - Each session lists the 12 `wise_comm_*` tools also while messaging is
   off. They then return `PAUSED`.
 - Windows is not supported.
+- A command or a request always closes with an ack or a reply. `ack_mode:
+  delivered` is refused for them. A reply to a command needs a live claim.
+- A request to a channel with only observers is refused: an observer cannot reply.
+- The hub hashes a file part in its own loop. A 32 MiB file blocks the hub
+  for a short time.
+- A client that replaces a hung daemon finds the process again through the
+  socket and the lock. A daemon that ends by itself and a new daemon that
+  starts in that same moment can be stopped by mistake. The next call
+  starts it again.
+- A daemon of wise 7.5.0 or older does not hold the `flock` lock. Two
+  daemons can start if a 7.5.0 daemon and a 7.6.0 daemon start in the same
+  moment. This can happen only during the upgrade.
+- The `epoch` of a claim is optional in `wise_comm_ack`. Without it, a
+  session that claimed a command two times can close the second claim with
+  the work of the first.

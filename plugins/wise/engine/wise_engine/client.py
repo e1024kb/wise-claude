@@ -178,8 +178,23 @@ async def daemon_pid(paths: DaemonPaths, timeout_ms: float) -> int | None:
     return peer if peer is not None else holder
 
 
-async def replace_hung_daemon(error: Exception, **options: Any) -> None:
-    """Stop a daemon that accepts a connection and does not answer `hello`."""
+async def kill_daemon(paths: DaemonPaths, pid: int, label: str) -> None:
+    """Stop the daemon process `pid`. The next daemon removes the socket after it has the lock."""
+    info = procinfo.proc_info(pid)
+    stopped = await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
+    if not stopped:
+        raise domain_error(
+            "DAEMON_HUNG",
+            f"{label} (pid {pid}) on {paths.socket_path} does not stop; stop the process by hand",
+            {"pid": pid},
+        )
+
+
+async def replace_hung_daemon(error: Exception, **options: Any) -> Client | None:
+    """Stop a daemon that accepts a connection and does not answer `hello`.
+
+    Return a client when a later attempt gets an answer: the daemon is not hung.
+    """
     paths = _paths(options)
     timeout = options.get("connect_timeout_ms", 2000)
     for _ in range(max(0, options.get("hung_attempts", HUNG_ATTEMPTS) - 1)):
@@ -191,10 +206,9 @@ async def replace_hung_daemon(error: Exception, **options: Any) -> None:
             continue
         except ConnectError as retry:
             if retry.code != "CONNECT_TIMEOUT":
-                return
+                return None
             continue
-        client.close()
-        return
+        return client
     pid = await daemon_pid(paths, timeout)
     label = f"wise-{options.get('name', 'engined')}"
     guard = options.get("hung_guard")
@@ -210,9 +224,8 @@ async def replace_hung_daemon(error: Exception, **options: Any) -> None:
             f"{label} on {paths.socket_path} does not answer ({error}); {reason}",
             {"pid": pid, "active_runs": active},
         ) from error
-    info = procinfo.proc_info(pid)
-    await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
-    Path(paths.socket_path).unlink(missing_ok=True)
+    await kill_daemon(paths, pid, label)
+    return None
 
 
 async def ensure_daemon(**options: Any) -> Client:
@@ -220,7 +233,9 @@ async def ensure_daemon(**options: Any) -> Client:
         return await connect(**options)
     except RpcError as error:
         if error.code == RPC_CLIENT_TIMEOUT:
-            await replace_hung_daemon(error, **options)
+            answered = await replace_hung_daemon(error, **options)
+            if answered is not None:
+                return answered
             return await ensure_daemon(**{**options, "hung_attempts": 1})
         # A daemon that died between the connect and the hello closes the connection.
         dropped = error.code == RPC_CLIENT_DISCONNECTED
@@ -240,7 +255,9 @@ async def ensure_daemon(**options: Any) -> Client:
             ) from error
     except ConnectError as error:
         if error.code == "CONNECT_TIMEOUT":
-            await replace_hung_daemon(error, **options)
+            answered = await replace_hung_daemon(error, **options)
+            if answered is not None:
+                return answered
     paths = _paths(options)
     spawn_daemon(**options)
     timeout = options.get("start_timeout_ms", 5000)
@@ -312,9 +329,7 @@ async def stop_daemon(**options: Any) -> dict[str, Any]:
         pid = await daemon_pid(paths, timeout)
         if pid is None:
             raise
-        info = procinfo.proc_info(pid)
-        await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
-        Path(paths.socket_path).unlink(missing_ok=True)
+        await kill_daemon(paths, pid, f"wise-{options.get('name', 'engined')}")
         return {"stopped": True, "was_running": True, "active_runs": 0, "killed": True}
     finally:
         rpc.close()

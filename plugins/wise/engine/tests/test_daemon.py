@@ -515,7 +515,7 @@ LOCK_RACER = (
     "from wise_engine.daemon import DaemonError,acquire_lock\n"
     "while time.time()<float(sys.argv[3]):pass\n"
     "try:\n"
-    " acquire_lock(sys.argv[2]);print('got',flush=True);time.sleep(0.4)\n"
+    " acquire_lock(sys.argv[2]);print('got',flush=True);sys.stdin.read()\n"
     "except DaemonError as error:print(error.code,flush=True)\n"
 )
 
@@ -531,12 +531,16 @@ async def test_stale_lock_has_one_winner_across_processes(root):
     racers = [
         subprocess.Popen(
             [sys.executable, "-c", LOCK_RACER, str(ENGINE_ROOT), str(lock), start],
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
         )
         for _ in range(8)
     ]
-    results = [racer.communicate(timeout=20)[0].strip() for racer in racers]
+    # The winner keeps the lock until each racer has printed its result.
+    results = [racer.stdout.readline().strip() for racer in racers]
+    for racer in racers:
+        racer.communicate(timeout=20)
     assert results.count("got") == 1
     assert results.count("ALREADY_RUNNING") == 7
 
@@ -592,12 +596,16 @@ async def test_hung_daemon_is_replaced(root):
     first = await ensure_daemon(**options)
     pid = first.hello["pid"]
     first.close()
+    from wise_engine import client as client_module
+
+    old = next(process for process in client_module._SPAWNED if process.pid == pid)
     os.kill(pid, signal.SIGSTOP)
     second = None
     try:
         second = await ensure_daemon(**options)
         assert second.hello["pid"] != pid
-        assert not pid_alive(pid) or os.waitpid(pid, os.WNOHANG) is not None
+        # The old process ended: the replacement did not start beside a live daemon.
+        assert await asyncio.to_thread(old.wait, 5) is not None
     finally:
         if second:
             second.close()
@@ -627,3 +635,28 @@ async def test_hung_daemon_with_active_run_is_kept_until_forced(root):
     finally:
         if pid_alive(pid):
             os.kill(pid, signal.SIGKILL)
+
+
+def test_stop_process_sends_no_signal_when_the_identity_is_unknown(monkeypatch):
+    from wise_engine import procinfo
+
+    sent: list[int] = []
+    monkeypatch.setattr(procinfo, "alive", lambda pid: True)
+    monkeypatch.setattr(procinfo, "proc_info", lambda pid: None)
+    monkeypatch.setattr(procinfo.os, "kill", lambda pid, sig: sent.append(sig))
+    assert procinfo.stop_process(4242, "start", grace_s=0.05) is False
+    assert sent == []
+
+
+async def test_a_daemon_that_does_not_stop_is_an_error_and_keeps_its_socket(root, monkeypatch):
+    from wise_engine import client as client_module
+    from wise_engine import procinfo
+    from wise_engine.rpc import RpcError, domain_code
+
+    socket = Path(root) / "engined.sock"
+    socket.write_text("the socket of a live daemon")
+    monkeypatch.setattr(procinfo, "stop_process", lambda pid, start=None, grace_s=2.0: False)
+    with pytest.raises(RpcError) as error:
+        await client_module.kill_daemon(daemon_paths(data_root=root, env={}), os.getpid(), "wise-x")
+    assert domain_code(error.value) == "DAEMON_HUNG"
+    assert socket.exists()

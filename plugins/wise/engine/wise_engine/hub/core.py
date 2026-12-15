@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .clock import Clock
 from .settings import DEFAULTS
@@ -35,6 +36,7 @@ UNREACHABLE_GONE_S = 86_400.0
 STALLED_S = 900.0
 MAX_ATTEMPTS = 5
 MAX_BODY = 256 * 1024
+MAX_PART = 32 * 1024 * 1024
 MAX_DEPTH = 4
 GAP_S = 15.0
 QUIET_S = 2 * LEASE_S
@@ -256,6 +258,9 @@ class Hub:
         existed = path.exists()
         try:
             db = self._connect()
+        except sqlite3.OperationalError:
+            # Locked, read-only, no disk space: the store is not damaged. Keep it and fail.
+            raise
         except sqlite3.DatabaseError as error:
             db = self._reset_store(str(error))
         if not existed:
@@ -282,6 +287,8 @@ class Hub:
                 self.reset_at = self.clock.now()
                 self.log(f"hub: {self.reset_reason}")
                 return db
+            except sqlite3.OperationalError:
+                raise
             except sqlite3.DatabaseError:
                 Path(path).unlink(missing_ok=True)
         db = self._connect()
@@ -301,13 +308,31 @@ class Hub:
             self._changed.clear()
             self._gone.clear()
             raise
-        self.db.execute("COMMIT")
+        self._commit()
+
+    def _commit(self) -> None:
+        """Commit, then tell the server which endpoints changed. A failed commit tells nobody."""
+        try:
+            self.db.execute("COMMIT")
+        except BaseException:
+            self._changed.clear()
+            self._gone.clear()
+            try:
+                self.db.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
         changed, self._changed = self._changed, set()
         gone, self._gone = self._gone, []
         for endpoint in changed:
             self._on_change(endpoint)
         for endpoint in gone:
             self._on_gone(endpoint)
+
+    def _keep(self) -> None:
+        """Commit the rows written so far, before an error ends the call. Then go on."""
+        self._commit()
+        self.db.execute("BEGIN IMMEDIATE")
 
     def close(self) -> None:
         try:
@@ -358,23 +383,28 @@ class Hub:
     def _shift(self, gap: float) -> None:
         """Time passed while no session could work. Move every open deadline by that time."""
         db = self.db
+        # A row that a session wrote after the jump already has the new time. Move only the
+        # rows from before the jump: `old` is the last time on the old side of the jump.
+        now = self.clock.now()
+        old, side = (now - gap, "<=") if gap > 0 else (now, ">")
         db.execute(
             "UPDATE deliveries SET ack_deadline=ack_deadline+? "
-            "WHERE state='delivered' AND ack_deadline IS NOT NULL",
-            (gap,),
+            f"WHERE state='delivered' AND ack_deadline IS NOT NULL AND delivered_at{side}?",
+            (gap, old),
         )
         db.execute(
             "UPDATE deliveries SET claim_expires=claim_expires+?, claim_started=claim_started+? "
-            "WHERE state='claimed'",
-            (gap, gap),
+            f"WHERE state='claimed' AND claim_started{side}?",
+            (gap, gap, old),
         )
         db.execute(
-            "UPDATE messages SET ttl_at=ttl_at+? WHERE closed_at IS NULL",
-            (gap,),
+            f"UPDATE messages SET ttl_at=ttl_at+? WHERE closed_at IS NULL AND created_at{side}?",
+            (gap, old),
         )
         db.execute(
-            "UPDATE messages SET reply_deadline=reply_deadline+? WHERE request_state='open'",
-            (gap,),
+            "UPDATE messages SET reply_deadline=reply_deadline+? "
+            f"WHERE request_state='open' AND created_at{side}?",
+            (gap, old),
         )
         db.execute(
             "UPDATE endpoints SET tombstone_at=tombstone_at+? WHERE state='tombstone'", (gap,)
@@ -600,7 +630,8 @@ class Hub:
                 return {"state": "gone"}
             if reason in ("clear", "resume", "compact"):
                 return {"state": "live", "detached": True}
-            self._tombstone(row, reason)
+            # The session wrote the reason. Keep only a plain word of it.
+            self._tombstone(row, reason if re.fullmatch(r"[a-z_]{1,32}", reason) else "other")
             return {"state": "tombstone"}
 
     def _tombstone(self, row: sqlite3.Row, reason: str) -> None:
@@ -806,19 +837,23 @@ class Hub:
             if not isinstance(uri, str) or not uri.startswith("file:///"):
                 raise HubError("BAD_PARTS", "a file part needs a file:/// uri")
             try:
-                real = Path(uri[len("file://") :]).resolve(strict=True)
-                data = real.read_bytes() if real.is_file() else None
+                real = Path(unquote(urlsplit(uri).path)).resolve(strict=True)
+                size = real.stat().st_size if real.is_file() else None
+            except (OSError, ValueError) as error:
+                raise HubError("BAD_PARTS", f"cannot read {uri}: {error}") from error
+            if size is None or Path(sender["project"]) not in (real, *real.parents):
+                raise HubError("NOT_ALLOWED", f"{uri} is not a file inside the sender's project")
+            if size > MAX_PART:
+                raise HubError("BAD_PARTS", f"{uri} is larger than {MAX_PART} bytes")
+            digest = hashlib.sha256()
+            try:
+                with open(real, "rb") as handle:
+                    while chunk := handle.read(1 << 20):
+                        digest.update(chunk)
             except OSError as error:
                 raise HubError("BAD_PARTS", f"cannot read {uri}: {error}") from error
-            if data is None or Path(sender["project"]) not in (real, *real.parents):
-                raise HubError("NOT_ALLOWED", f"{uri} is not a file inside the sender's project")
             result.append(
-                {
-                    "kind": "file",
-                    "uri": real.as_uri(),
-                    "size": len(data),
-                    "sha256": hashlib.sha256(data).hexdigest(),
-                }
+                {"kind": "file", "uri": real.as_uri(), "size": size, "sha256": digest.hexdigest()}
             )
         return result
 
@@ -869,6 +904,10 @@ class Hub:
             raise HubError("BAD_BODY", f"body is larger than {MAX_BODY} bytes; send a file part")
         if ack_mode not in (None, "delivered", "processed"):
             raise HubError("BAD_ACK_MODE", "ack_mode is delivered or processed")
+        if ack_mode == "delivered" and (type == "command" or expects_reply):
+            raise HubError(
+                "BAD_ACK_MODE", "a command and a request close when the receiver acks or replies"
+            )
         if context_id is not None and not is_uuid(context_id):
             raise HubError("BAD_CONTEXT", "context_id must be a UUID")
         if idempotency_key is not None and not (
@@ -911,12 +950,16 @@ class Hub:
                 ).fetchone()
                 if requester is None or requester["state"] == "gone":
                     self._close_delivery(reply_delivery, "processed", "requester_gone", ack_note)
-                    db.execute("COMMIT")
-                    db.execute("BEGIN IMMEDIATE")
+                    self._keep()
                     raise HubError("REQUESTER_GONE", "the requester is gone; the request is closed")
                 receivers = [requester["id"]]
             else:
                 receivers, observers, group_key, channel = self._route(sender, to, type)
+                if expects_reply and not receivers:
+                    raise HubError(
+                        "NO_RECEIVERS",
+                        f"{to} has only observers; nobody can reply. Nothing was stored.",
+                    )
             message_id = new_id()
             context = context_id or new_id()
             mode = ack_mode or ("processed" if type == "command" or expects_reply else "delivered")
@@ -997,6 +1040,13 @@ class Hub:
             raise HubError("ALREADY_REPLIED", "you already replied to this message")
         if delivery["state"] == "reassigned":
             raise HubError("SUPERSEDED", "the hub gave this message to another member")
+        if original["type"] == "command" and delivery["state"] != "claimed":
+            raise HubError(
+                "SUPERSEDED" if delivery["claim_epoch"] else "NOT_CLAIMED",
+                "your claim ended; the hub can give the command to a session again"
+                if delivery["claim_epoch"]
+                else "claim a command before you reply to it",
+            )
         return original, delivery, original["request_state"] == "timeout"
 
     def _route(
@@ -1086,8 +1136,7 @@ class Hub:
                 self._event(receiver["id"], "command_rejected", None, sender=sender["name"])
                 self._audit("command_rejected", sender["id"], None, receiver=receiver["name"])
                 # The notice and the audit row must survive the error.
-                self.db.execute("COMMIT")
-                self.db.execute("BEGIN IMMEDIATE")
+                self._keep()
                 raise HubError(
                     "NOT_ALLOWED",
                     f"{receiver['name']} is not your child; a command goes from a parent to its "
@@ -1189,6 +1238,9 @@ class Hub:
                     and not peek
                 ):
                     self._close_delivery(delivery, "processed", "read", None)
+                    delivery = db.execute(
+                        "SELECT * FROM deliveries WHERE id=?", (delivery["id"],)
+                    ).fetchone()
                 item = self._item(delivery, message, with_body)
                 if delivery["state"] == "claimed":
                     item["claim_epoch"] = delivery["claim_epoch"]
@@ -1277,8 +1329,15 @@ class Hub:
                 "UPDATE messages SET closed_at=? WHERE id=? AND closed_at IS NULL",
                 (now, delivery["message_id"]),
             )
-            if state in ("dead", "undeliverable"):
+        if state in ("dead", "undeliverable") and not delivery["observed"]:
+            answer_left = self.db.execute(
+                "SELECT COUNT(*) FROM deliveries WHERE message_id=? AND observed=0 AND state IN "
+                "('stored','delivered','claimed')",
+                (delivery["message_id"],),
+            ).fetchone()[0]
+            if answer_left == 0:
                 # No receiver can answer any more. The request does not wait for its deadline.
+                # An observer has a copy, but an observer cannot reply.
                 self.db.execute(
                     "UPDATE messages SET request_state='failed' WHERE id=? AND "
                     "request_state='open'",
@@ -1582,7 +1641,26 @@ class Hub:
         with self._tx() as db:
             cursor = db.execute("UPDATE messages SET body=NULL WHERE body IS NOT NULL")
             self._audit("purge", None, None, bodies=cursor.rowcount)
-            return {"bodies_deleted": cursor.rowcount}
+            result: dict[str, Any] = {"bodies_deleted": cursor.rowcount}
+        # A copy of the store can still hold the bodies: the backup, the files of a damaged
+        # store, the write-ahead log and the free pages. Remove or replace each one.
+        directory, stem = Path(self.db_path).parent, Path(self.db_path).name
+        Path(self.db_path + ".bak").unlink(missing_ok=True)
+        copies = 0
+        for old in directory.glob(f"{stem}.damaged-*"):
+            old.unlink(missing_ok=True)
+            copies += 1
+        try:
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.execute("VACUUM")
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error as error:
+            self.log(f"hub: purge could not compact the store: {error}")
+            result["warning"] = f"the store file can still hold old pages ({error})"
+        self._last_backup = self.clock.now()
+        self.backup()
+        result["old_copies_deleted"] = copies
+        return result
 
     # ----- timers ----------------------------------------------------------
 
@@ -1630,9 +1708,13 @@ class Hub:
             self._close_delivery(delivery, "dead", reason, None)
             return
         if delivery["group_channel"]:
-            successor = self._pick_member(delivery["group_channel"], {delivery["receiver_id"]})
+            sender = self.db.execute(
+                "SELECT sender_id FROM messages WHERE id=?", (delivery["message_id"],)
+            ).fetchone()
+            skip = {delivery["receiver_id"], sender["sender_id"] if sender else None} - {None}
+            successor = self._pick_member(delivery["group_channel"], skip)
             if successor is not None:
-                self._close_delivery(delivery, "reassigned", reason, None)
+                # Store the successor first: the message stays open while a delivery is open.
                 self.db.execute(
                     "INSERT INTO deliveries (message_id,receiver_id,group_channel,observed,state,"
                     "attempts,claim_epoch,replied,created_at) VALUES (?,?,?,0,'stored',?,?,0,?)",
@@ -1645,6 +1727,7 @@ class Hub:
                         self.clock.now(),
                     ),
                 )
+                self._close_delivery(delivery, "reassigned", reason, None)
                 self._changed.add(successor)
                 return
         self.db.execute(

@@ -119,17 +119,31 @@ def alive(pid: int) -> bool:
 
 
 def stop_process(pid: int, start: str | None = None, grace_s: float = 2.0) -> bool:
-    """Stop one process: SIGTERM, then SIGKILL. Check the identity before each signal."""
+    """Stop one process: SIGTERM, then SIGKILL. Check the identity before each signal.
+
+    True means that the process is gone, or that another process has its pid now.
+    False means that it is alive, or that its identity is unknown: no signal goes out then.
+    """
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        if not alive(pid) or (start is not None and not same_process(pid, start)):
+        if not alive(pid):
             return True
+        if start is not None:
+            info = proc_info(pid)
+            if info is None:
+                return not alive(pid)
+            if info.start != start:
+                return True
         try:
             os.kill(pid, sig)
         except OSError:
             return not alive(pid)
         deadline = time.monotonic() + grace_s
         while time.monotonic() < deadline:
-            if not alive(pid) or proc_info(pid) is None:
+            if not alive(pid):
                 return True
+            if start is not None:
+                now = proc_info(pid)
+                if now is not None and now.start != start:
+                    return True
             time.sleep(0.02)
     return not alive(pid)

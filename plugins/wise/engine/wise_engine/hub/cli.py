@@ -23,7 +23,7 @@ COMM_USAGE = """wise-engine comm <command> [options]
     health                   hub and store state
     log [--follow]           the audit log: who sent what to whom, and what happened
     trace <message-id>       every state change of one message
-    purge                    delete every stored message and receipt
+    purge                    delete all stored message bodies
 
   Communicator (for a session without the MCP tools, or for a script):
     join [--name <n>] [--parent-token <t>]
@@ -39,6 +39,20 @@ COMM_USAGE = """wise-engine comm <command> [options]
 Options: --json   --session <id>   --data-root <dir>   --socket <path>
 """
 BOOL_KEYS = tuple(key for key, value in DEFAULTS.items() if isinstance(value, bool))
+
+
+SESSION_SUBS = (
+    "join",
+    "peers",
+    "publish",
+    "request",
+    "read",
+    "claim",
+    "ack",
+    "reply",
+    "subscribe",
+    "invite",
+)
 
 
 def _positional(argv: list[str]) -> list[str]:
@@ -100,6 +114,10 @@ def _log_line(row: dict[str, Any]) -> str:
 async def comm_command(argv: list[str], io: Any) -> int:
     args = parse_daemon_args(argv)
     flags, sub = args["flags"], args["sub"]
+    for switch in ("json", "follow", "open", "failed"):
+        # A switch takes no value. The word after it is a positional, for example the id.
+        if isinstance(flags.get(switch), str):
+            flags[switch] = True
     positional = _positional(argv)
     env = io.env if getattr(io, "env", None) is not None else os.environ
     paths = path_opts_from(args, env)
@@ -140,6 +158,14 @@ async def comm_command(argv: list[str], io: Any) -> int:
             return 0
         if not read_settings(**scope)["enabled"]:
             io.err("Wise messaging is off. Turn it on with `wise-engine comm on`.\n")
+            return 1
+        if sub in SESSION_SUBS and (
+            env.get("WISE_STEP_TOKEN") or str(env.get("WISE_COMM", "")).lower() == "off"
+        ):
+            io.err(
+                "This session does not use Wise messaging "
+                "(WISE_COMM=off, or a child of the workflow engine).\n"
+            )
             return 1
         base: dict[str, Any] = {"client_kind": "cli", "cwd": os.getcwd()}
         base["harness"] = env.get("WISE_HOST") or "shell"
