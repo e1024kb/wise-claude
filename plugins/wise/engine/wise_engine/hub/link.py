@@ -12,6 +12,7 @@ from typing import Any
 from ..client import Client, ConnectError
 from ..protocol import RPC_CLIENT_DISCONNECTED
 from ..rpc import RpcError, domain_code
+from . import SESSION_ID_NEEDED
 from .client import ensure_hub
 from .settings import enabled_marker
 
@@ -88,7 +89,7 @@ class HubLink:
         self, method: str, params: dict[str, Any] | None = None, *, timeout_ms: float | None = None
     ) -> Any:
         payload = {**self.base, **(params or {})}
-        if method in ("publish", "request") and not payload.get("idempotency_key"):
+        if method in ("publish", "request", "reply") and not payload.get("idempotency_key"):
             # The retry below sends the call again. The key makes the hub store one message.
             payload["idempotency_key"] = f"link-{uuid.uuid4()}"
         for attempt in (1, 2):
@@ -99,6 +100,9 @@ class HubLink:
             try:
                 result = await client.call(method, payload, timeout_ms=timeout_ms)
                 self.failures = 0
+                if method == "join" and payload.get("session_id"):
+                    # A new connection must name the same session again.
+                    self.base["session_id"] = payload["session_id"]
                 return result
             except RpcError as error:
                 if error.code != RPC_CLIENT_DISCONNECTED or attempt == 2:
@@ -125,6 +129,11 @@ class HubLink:
             except asyncio.CancelledError:
                 raise
             except Exception as error:
+                if domain_code(error) == SESSION_ID_NEEDED:
+                    # The hub is healthy. Only a join with the session id can end this state.
+                    self.last_error = f"{SESSION_ID_NEEDED}: {error}"
+                    await asyncio.sleep(self._heartbeat_s)
+                    continue
                 self.failures += 1
                 self.last_error = (
                     f"{domain_code(error) or type(error).__name__}: {error}"

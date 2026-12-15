@@ -32,7 +32,7 @@ from ..protocol import RPC_INVALID_PARAMS
 from ..rpc import CallContext, Connection, RpcError, RpcHandlerMap, domain_error
 from ..scheduler import UNDEFINED
 from ..version import plugin_version
-from . import HUB_NAME, PROTOCOL
+from . import HUB_NAME, PROTOCOL, SESSION_ID_NEEDED
 from .core import HOOK_BUDGET, QUIET_S, Hub, HubError, Identity
 from .render import render, session_intro, summary
 from .settings import hub_dir, read_settings
@@ -41,6 +41,11 @@ WAIT_MAX_S = 45.0
 WAKE_GAP_S = 60.0
 TICK_S = 1.0
 OBSERVER_S = 30.0
+STOP_RESERVE = 1000
+SESSION_ID_TEXT = (
+    "More than one session runs in this process. Call wise_comm_join with the session_id of this "
+    "session (in Claude Code: the shell variable CLAUDE_CODE_SESSION_ID)."
+)
 WRAPPER_RE = re.compile(
     r"(python[0-9.]*|Python|sh|bash|zsh|dash|fish|ksh|env|uv|uvx|timeout|nohup|sudo|login|"
     r"pytest|engine\.sh|wise-engine)$"
@@ -132,19 +137,21 @@ class HubService:
             event.set()
 
     def _gone(self, endpoint: str) -> None:
-        self._changed(endpoint)
         self._last_wake.pop(endpoint, None)
         watcher = self._watchers.pop(endpoint, None)
-        if watcher is not None and watcher.connection is not None:
+        if watcher is not None:
             self._retire(watcher)
+        self._changed(endpoint)
         for peer in self.peers.values():
             if peer.endpoint == endpoint:
                 peer.endpoint = None
 
     def _retire(self, watcher: Peer) -> None:
-        """Close a wake watcher. The observer stops its process if it stays alive."""
-        if watcher.connection is not None:
-            watcher.connection.close()
+        """Let a wake watcher go. The observer stops its process if it stays alive.
+
+        The caller removed it from `_watchers` and calls `_changed`, so its `watch` call returns
+        a result. A closed connection looks like a lost hub, and the hook then connects again.
+        """
         info = procinfo.proc_info(watcher.pid) if watcher.pid else None
         if info is not None and watcher.pid != os.getpid():
             self._orphans.append((info.pid, info.start, self.hub.clock.now() + 5.0))
@@ -200,6 +207,7 @@ class HubService:
         if peer.endpoint is None:
             if not create:
                 raise HubError("NOT_JOINED", "this session has no endpoint; call wise_comm_join")
+            self._one_session(peer)
             peer.endpoint = self.hub.open_session(
                 peer.identity,
                 cwd=str(params.get("cwd") or os.getcwd()),
@@ -214,6 +222,13 @@ class HubService:
                 raise
             return self._endpoint(params, ctx, create)
         return peer.endpoint
+
+    def _one_session(self, peer: Peer) -> None:
+        """Refuse a caller that can be one of several sessions. A new endpoint would be a third."""
+        if self.hub.ambiguous(peer.identity) and not self.hub.resolve(
+            peer.identity, peer.session_id
+        ):
+            raise HubError(SESSION_ID_NEEDED, SESSION_ID_TEXT)
 
     def _require_enabled(self) -> dict[str, Any]:
         settings = self.settings()
@@ -293,6 +308,7 @@ class HubService:
     def join(self, params: dict[str, Any], ctx: CallContext) -> Any:
         self._require_enabled()
         peer = self._greet(params, ctx)
+        self._one_session(peer)
         result = self.hub.open_session(
             peer.identity,
             cwd=str(params.get("cwd") or os.getcwd()),
@@ -465,7 +481,11 @@ class HubService:
             advice.append("Messaging is off. The user turns it on with `wise-engine comm on`.")
         endpoint = peer.endpoint or self.hub.resolve(peer.identity, peer.session_id)
         if endpoint is None:
-            advice.append("This session has no endpoint yet. Call wise_comm_join.")
+            advice.append(
+                SESSION_ID_TEXT
+                if self.hub.ambiguous(peer.identity)
+                else "This session has no endpoint yet. Call wise_comm_join."
+            )
         else:
             try:
                 me = self.hub.peers(endpoint)["self"]
@@ -509,7 +529,9 @@ class HubService:
             if opened.get("notice"):
                 text += f"\n[Wise messaging] {opened['notice']}. Send again what still matters."
             fetched = self.hub.fetch(
-                peer.endpoint, budget=HOOK_BUDGET, include_open=source == "compact"
+                peer.endpoint,
+                budget=HOOK_BUDGET - len(text) - 1,
+                include_open=source == "compact",
             )
             more = render(opened["name"], fetched)
             return {"context": text + ("\n" + more if more else ""), "name": opened["name"]}
@@ -544,30 +566,40 @@ class HubService:
             pending = self.hub.pending(endpoint)
             if settings["push"] and (pending["stored"] or pending["owed"]):
                 if self.hub.count_block(endpoint):
-                    fetched = self.hub.fetch(endpoint, budget=HOOK_BUDGET)
+                    fetched = self.hub.fetch(endpoint, budget=HOOK_BUDGET - STOP_RESERVE)
                     owed = self.hub.pending(endpoint)["owed"]
                     rendered = render(name, fetched)
                     lines = [rendered] if rendered else []
                     if owed:
-                        lines.append(
-                            "[Wise messaging] Before you stop, finish these messages:\n"
-                            + "\n".join(
-                                f"- {item['message_id']} from {item['from']} needs "
-                                + (
-                                    "wise_comm_reply"
-                                    if item["needs"] == "reply"
-                                    else "wise_comm_ack (after wise_comm_claim for a command)"
-                                )
-                                for item in owed
-                            )
-                            + "\nIf you cannot do one, call wise_comm_ack with status failed."
-                        )
+                        lines.append(self._owed_text(owed, HOOK_BUDGET - len(rendered or "") - 1))
                     if lines:
                         return {"block": "\n".join(lines), "summary": summary(fetched)}
             self.hub.touch(endpoint, busy=False)
             self._changed(endpoint)
             return {"watch": settings["wake"]}
         return {}
+
+    @staticmethod
+    def _owed_text(owed: list[dict[str, Any]], budget: int) -> str:
+        """List what the session must finish before it stops, in at most `budget` characters."""
+        head = "[Wise messaging] Before you stop, finish these messages:"
+        tail = "If you cannot do one, call wise_comm_ack with status failed."
+        more = "- and {} more: wise_comm_read(include_open=true) lists them"
+        left = budget - len(head) - len(tail) - len(more) - 10
+        lines: list[str] = []
+        for item in owed:
+            need = (
+                "wise_comm_reply"
+                if item["needs"] == "reply"
+                else "wise_comm_ack (after wise_comm_claim for a command)"
+            )
+            line = f"- {item['message_id']} from {item['from']} needs {need}"
+            left -= len(line) + 1
+            if left < 0:
+                lines.append(more.format(len(owed) - len(lines)))
+                break
+            lines.append(line)
+        return "\n".join([head, *lines, tail])
 
     async def watch(self, params: dict[str, Any], ctx: CallContext) -> Any:
         """The wake watcher waits here until its idle session has a message."""
@@ -577,9 +609,10 @@ class HubService:
             return {"wake": False, "reason": "off"}
         peer.endpoint = endpoint
         older = self._watchers.get(endpoint)
+        self._watchers[endpoint] = peer
         if older is not None and older is not peer:
             self._retire(older)
-        self._watchers[endpoint] = peer
+            self._changed(endpoint)
         try:
             while not ctx.signal.is_set():
                 settings = self.settings()
@@ -681,7 +714,10 @@ class HubService:
         if now - self.hub.started_at < QUIET_S:
             return
         waiting = []
+        current = {peer.pid for peer in self._watchers.values()}
         for pid, start, due in self._orphans:
+            if pid in current:
+                continue
             if now < due:
                 waiting.append((pid, start, due))
             elif procinfo.same_process(pid, start) and self._is_watcher(pid):
@@ -703,7 +739,7 @@ class HubService:
             ).stdout
         except (OSError, subprocess.SubprocessError):
             return False
-        return "wise_engine" in command and "watch" in command
+        return "hookcli.py" in command and command.split()[-1:] == ["Watch"]
 
     async def stop(self) -> None:
         self._stopping = True

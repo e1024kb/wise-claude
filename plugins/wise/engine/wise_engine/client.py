@@ -201,6 +201,12 @@ async def replace_hung_daemon(error: Exception, **options: Any) -> Client | None
         try:
             client = await connect(**options)
         except RpcError as retry:
+            if (
+                retry.code == RPC_CLIENT_DISCONNECTED
+                or domain_code(retry) == "DAEMON_VERSION_MISMATCH"
+            ):
+                # The daemon left, or it answers with another build. The caller handles both.
+                return None
             if retry.code != RPC_CLIENT_TIMEOUT:
                 raise
             continue
@@ -258,6 +264,7 @@ async def ensure_daemon(**options: Any) -> Client:
             answered = await replace_hung_daemon(error, **options)
             if answered is not None:
                 return answered
+            return await ensure_daemon(**{**options, "hung_attempts": 1})
     paths = _paths(options)
     spawn_daemon(**options)
     timeout = options.get("start_timeout_ms", 5000)

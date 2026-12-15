@@ -11,6 +11,7 @@ from ..client import ConnectError
 from ..daemon import parse_daemon_args, path_opts_from
 from ..rpc import RpcError, domain_code
 from .client import connect_hub, ensure_hub, stop_hub
+from .render import frame
 from .settings import DEFAULTS, hub_dir, read_settings, write_settings
 
 COMM_USAGE = """wise-engine comm <command> [options]
@@ -189,7 +190,9 @@ async def comm_command(argv: list[str], io: Any) -> int:
                 _show(io, await client.call("health", base), as_json)
             elif sub == "trace":
                 _show(
-                    io, await client.call("trace", {**base, "message_id": positional[0]}), as_json
+                    io,
+                    frame(await client.call("trace", {**base, "message_id": positional[0]})),
+                    as_json,
                 )
             elif sub == "purge":
                 _show(io, await client.call("purge", base), as_json)
@@ -208,9 +211,9 @@ async def comm_command(argv: list[str], io: Any) -> int:
                         await asyncio.sleep(1)
             elif sub == "join":
                 params = {**base, "name": text("name"), "parent_token": text("parent-token")}
-                _show(io, await client.call("join", params), as_json)
+                _show(io, frame(await client.call("join", params)), as_json)
             elif sub == "peers":
-                _show(io, await client.call("peers", base), as_json)
+                _show(io, frame(await client.call("peers", base)), as_json)
             elif sub in ("publish", "request"):
                 params = {
                     **base,
@@ -224,7 +227,7 @@ async def comm_command(argv: list[str], io: Any) -> int:
                     params["wait_s"] = wait
                 _show(
                     io,
-                    await client.call(sub, params, timeout_ms=wait * 1000 + 15_000),
+                    frame(await client.call(sub, params, timeout_ms=wait * 1000 + 15_000)),
                     as_json,
                 )
             elif sub == "read":
@@ -236,11 +239,15 @@ async def comm_command(argv: list[str], io: Any) -> int:
                     "include_open": flags.get("open") is True,
                 }
                 _show(
-                    io, await client.call("read", params, timeout_ms=wait * 1000 + 15_000), as_json
+                    io,
+                    frame(await client.call("read", params, timeout_ms=wait * 1000 + 15_000)),
+                    as_json,
                 )
             elif sub == "claim":
                 _show(
-                    io, await client.call("claim", {**base, "message_id": positional[0]}), as_json
+                    io,
+                    frame(await client.call("claim", {**base, "message_id": positional[0]})),
+                    as_json,
                 )
             elif sub == "ack":
                 params = {
@@ -249,20 +256,22 @@ async def comm_command(argv: list[str], io: Any) -> int:
                     "status": "failed" if flags.get("failed") is True else "ok",
                     "note": text("note"),
                 }
-                _show(io, await client.call("ack", params), as_json)
+                _show(io, frame(await client.call("ack", params)), as_json)
             elif sub == "reply":
                 params = {**base, "message_id": positional[0], "body": text("body") or ""}
-                _show(io, await client.call("reply", params), as_json)
+                _show(io, frame(await client.call("reply", params)), as_json)
             elif sub == "subscribe":
                 mode = text("mode") or "member"
                 method = "unsubscribe" if mode == "off" else "subscribe"
                 params = {**base, "channel": positional[0]}
                 if mode != "off":
                     params["mode"] = mode
-                _show(io, await client.call(method, params), as_json)
+                _show(io, frame(await client.call(method, params)), as_json)
             elif sub == "invite":
                 _show(
-                    io, await client.call("spawn_token", {**base, "name": positional[0]}), as_json
+                    io,
+                    frame(await client.call("spawn_token", {**base, "name": positional[0]})),
+                    as_json,
                 )
             else:
                 io.err(f"wise-engine comm: unknown command '{sub}'\n\n{COMM_USAGE}")

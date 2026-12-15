@@ -660,3 +660,56 @@ async def test_a_daemon_that_does_not_stop_is_an_error_and_keeps_its_socket(root
         await client_module.kill_daemon(daemon_paths(data_root=root, env={}), os.getpid(), "wise-x")
     assert domain_code(error.value) == "DAEMON_HUNG"
     assert socket.exists()
+
+
+async def test_lock_is_taken_again_when_the_old_holder_unlinks_the_file(root, monkeypatch):
+    import fcntl
+
+    lock = root + "/lock"
+    real, calls = fcntl.flock, []
+
+    def flock(fd, operation):
+        if not calls:
+            # The old holder exits between the open and the flock. A new file takes the name.
+            os.unlink(lock)
+            Path(lock).write_text("")
+        calls.append(fd)
+        return real(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    acquire_lock(lock)
+    try:
+        assert len(calls) == 2 and read_lock(lock) == os.getpid()
+        with open(lock) as current, pytest.raises(BlockingIOError):
+            real(current, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        release_lock(lock)
+
+
+@pytest.mark.parametrize("first", ["hello", "connect"])
+@pytest.mark.parametrize("second", ["disconnected", "version"])
+async def test_daemon_that_changes_during_the_hung_check(root, monkeypatch, first, second):
+    from wise_engine import client as module
+    from wise_engine.protocol import RPC_CLIENT_DISCONNECTED, RPC_CLIENT_TIMEOUT
+    from wise_engine.rpc import RpcError, domain_error
+
+    steps = [
+        RpcError(RPC_CLIENT_TIMEOUT, "no hello")
+        if first == "hello"
+        else ConnectError("CONNECT_TIMEOUT", "no accept"),
+        RpcError(RPC_CLIENT_DISCONNECTED, "closed")
+        if second == "disconnected"
+        else domain_error("DAEMON_VERSION_MISMATCH", "older build", {}),
+        "client",
+    ]
+
+    async def connect_step(**_options):
+        step = steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    monkeypatch.setattr(module, "connect", connect_step)
+    monkeypatch.setattr(module, "spawn_daemon", lambda **_options: pytest.fail("not needed"))
+    assert await ensure_daemon(data_root=root, env={}, version="x") == "client"
+    assert steps == []

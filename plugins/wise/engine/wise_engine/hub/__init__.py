@@ -8,3 +8,5 @@ from __future__ import annotations
 
 PROTOCOL = 1
 HUB_NAME = "hubd"
+
+SESSION_ID_NEEDED = "SESSION_ID_NEEDED"

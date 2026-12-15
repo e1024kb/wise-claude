@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from .clock import Clock
+from .render import INTRO, render_event, render_item
 from .settings import DEFAULTS
 
 SCHEMA = 1
@@ -53,6 +54,7 @@ TYPES = ("info", "context", "command")
 OPEN_STATES = ("stored", "delivered", "claimed")
 FINAL_STATES = ("processed", "dead", "undeliverable", "reassigned")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+HARNESS_RE = re.compile(r"[a-z0-9._-]{1,32}")
 SEGMENT_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 SECRET_RES = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
@@ -154,6 +156,11 @@ def project_of(cwd: str) -> str:
         if (candidate / ".git").exists():
             return str(candidate)
     return str(path)
+
+
+def project_label(project: str) -> str:
+    """The directory name of a project, safe to show: other sessions and a terminal get it."""
+    return re.sub(r"[^\w .@+-]", "_", Path(project).name)[:64]
 
 
 def channel_key(project: str, channel: str) -> str:
@@ -442,13 +449,13 @@ class Hub:
                 return name
         raise HubError("NAME_TAKEN", "no free endpoint name")
 
-    def _check_name(self, name: str, own_id: str | None = None) -> None:
+    def _check_name(self, name: str, *own_ids: str) -> None:
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             raise HubError(
                 "BAD_NAME", "a name matches [a-z0-9-]{1,32} and starts with a letter or a digit"
             )
         holder = self._by_name(name)
-        if holder is not None and holder["id"] != own_id:
+        if holder is not None and holder["id"] not in own_ids:
             raise HubError("NAME_TAKEN", f"the name {name} belongs to a live endpoint")
 
     def resolve(self, identity: Identity, session_id: str | None = None) -> str | None:
@@ -467,6 +474,15 @@ class Hub:
                 if row["session_id"] == session_id:
                     return str(row["id"])
         return str(rows[0]["id"]) if len(rows) == 1 else None
+
+    def ambiguous(self, identity: Identity) -> bool:
+        """True when more than one session runs below the anchor process of a connection."""
+        count = self.db.execute(
+            "SELECT COUNT(*) FROM endpoints WHERE anchor_pid=? AND anchor_start=? "
+            "AND state IN ('live','tombstone')",
+            (identity.anchor_pid, identity.anchor_start),
+        ).fetchone()[0]
+        return bool(count > 1)
 
     def open_session(
         self,
@@ -488,6 +504,8 @@ class Hub:
         already has an endpoint is then a second session, not the first one after a clear.
         """
         now = self.clock.now()
+        if not HARNESS_RE.fullmatch(harness):
+            harness = "unknown"
         with self._tx() as db:
             token_row = self._token(parent_token) if parent_token else None
             endpoint_id = self.resolve(identity, session_id)
@@ -530,7 +548,9 @@ class Hub:
                 row = db.execute("SELECT * FROM endpoints WHERE id=?", (endpoint_id,)).fetchone()
                 final_name = row["name"]
                 if name and name != final_name:
-                    self._check_name(name, endpoint_id)
+                    # The token gives the reserved name to this session, so that name is free.
+                    reserved_id = [str(token_row["endpoint_id"])] if token_row is not None else []
+                    self._check_name(name, endpoint_id, *reserved_id)
                     final_name = name
                 db.execute(
                     "UPDATE endpoints SET name=?, state='live', tombstone_at=NULL, "
@@ -558,8 +578,8 @@ class Hub:
                 if row["state"] == "tombstone":
                     self._audit("return", endpoint_id, None)
             if token_row is not None:
-                if token_row["parent_id"] == endpoint_id:
-                    raise HubError("BAD_TOKEN", "a session cannot be its own parent")
+                if endpoint_id in self._ancestry(token_row["parent_id"]):
+                    raise HubError("BAD_TOKEN", "a session cannot be its own parent or ancestor")
                 reserved = token_row["endpoint_id"]
                 if reserved != endpoint_id:
                     # The session start hook made the endpoint before the agent joined with
@@ -592,6 +612,18 @@ class Hub:
             if self.reset_at is not None and now - self.reset_at < BODY_KEEP_S:
                 result["notice"] = f"store_reset: {self.reset_reason}"
             return result
+
+    def _ancestry(self, endpoint_id: str) -> set[str]:
+        """Return an endpoint and each parent above it."""
+        found: set[str] = set()
+        current: str | None = endpoint_id
+        while current is not None and current not in found:
+            found.add(current)
+            row = self.db.execute(
+                "SELECT parent_id FROM endpoints WHERE id=?", (current,)
+            ).fetchone()
+            current = row["parent_id"] if row is not None else None
+        return found
 
     def _token(self, token: str) -> sqlite3.Row:
         digest = hashlib.sha256(token.encode()).hexdigest()
@@ -701,7 +733,7 @@ class Hub:
             "presence": self.presence(row),
             "harness": row["harness"],
             "role": row["role"],
-            "project": Path(row["project"]).name,
+            "project": project_label(row["project"]),
         }
         if row["parent_id"]:
             parent = self.db.execute(
@@ -1196,8 +1228,12 @@ class Hub:
         message_id: str | None = None,
         peek: bool = False,
     ) -> dict[str, Any]:
-        """Hand stored messages to the harness and record `delivered` in the same transaction."""
+        """Hand stored messages to the harness and record `delivered` in the same transaction.
+
+        A hook budget limits the rendered text. What does not fit waits for the next call.
+        """
         now = self.clock.now()
+        hook = budget <= HOOK_BUDGET and not message_id
         with self._tx() as db:
             self._endpoint(endpoint_id)
             params: list[Any] = [endpoint_id]
@@ -1217,7 +1253,9 @@ class Hub:
                 )
                 params += [*states, max(1, min(int(limit), 100))]
             items: list[dict[str, Any]] = []
-            spent = 0
+            # The intro line, with room for the count and for the longest name.
+            base = len(INTRO) + 40 if hook else 0
+            spent = base
             for delivery in db.execute(query, params).fetchall():
                 message = db.execute(
                     "SELECT * FROM messages WHERE id=?", (delivery["message_id"],)
@@ -1227,7 +1265,21 @@ class Hub:
                 with_body = (fits and not (repeat and budget <= HOOK_BUDGET)) or bool(message_id)
                 if delivery["observed"] and budget <= HOOK_BUDGET:
                     with_body = False
-                if with_body:
+                drop_parts = False
+                if hook:
+                    size = self._rendered(delivery, message, with_body)
+                    if with_body and base + size > budget:
+                        # No hook call can show this body. Give the header.
+                        with_body = False
+                        size = self._rendered(delivery, message, False)
+                    if base + size > budget:
+                        # A long file list must not block the queue. A read by id shows it.
+                        with_body, drop_parts = False, True
+                        size = self._rendered(delivery, message, False, True)
+                    if items and spent + size > budget:
+                        break
+                    spent += size
+                elif with_body:
                     spent += message["size"]
                 if delivery["state"] == "stored" and not peek:
                     delivery = self._mark_delivered(delivery, message, with_body, now)
@@ -1242,6 +1294,8 @@ class Hub:
                         "SELECT * FROM deliveries WHERE id=?", (delivery["id"],)
                     ).fetchone()
                 item = self._item(delivery, message, with_body)
+                if drop_parts:
+                    item.pop("parts", None)
                 if delivery["state"] == "claimed":
                     item["claim_epoch"] = delivery["claim_epoch"]
                 items.append(item)
@@ -1252,16 +1306,32 @@ class Hub:
                     "LIMIT 50",
                     (endpoint_id,),
                 ).fetchall():
-                    events.append(
-                        {
-                            "kind": event["kind"],
-                            "message_id": event["message_id"],
-                            **json.loads(event["detail"]),
-                        }
-                    )
+                    entry = {
+                        "kind": event["kind"],
+                        "message_id": event["message_id"],
+                        **json.loads(event["detail"]),
+                    }
+                    if hook:
+                        spent += len(render_event(entry, "0" * 8)) + 1
+                        if spent > budget:
+                            break
+                    events.append(entry)
                     if not peek:
                         db.execute("UPDATE events SET seen_at=? WHERE id=?", (now, event["id"]))
             return {"messages": items, "events": events}
+
+    def _rendered(
+        self,
+        delivery: sqlite3.Row,
+        message: sqlite3.Row,
+        with_body: bool,
+        drop_parts: bool = False,
+    ) -> int:
+        """The length of one message in the text of a hook, with its line end."""
+        item = self._item(delivery, message, with_body)
+        if drop_parts:
+            item.pop("parts", None)
+        return len(render_item(item, "0" * 8)) + 1
 
     def _mark_delivered(
         self, delivery: sqlite3.Row, message: sqlite3.Row, with_body: bool, now: float

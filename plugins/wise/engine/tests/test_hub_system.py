@@ -17,18 +17,28 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
 
-from wise_engine.client import ConnectError, connect, daemon_status
-from wise_engine.hub import PROTOCOL
+from wise_engine import procinfo
+from wise_engine.client import (
+    ConnectError,
+    connect,
+    daemon_status,
+    socket_alive,
+    spawn_daemon,
+)
+from wise_engine.hub import PROTOCOL, core, hookcli
 from wise_engine.hub.client import connect_hub, ensure_hub, hub_options, stop_hub
+from wise_engine.hub.clock import FakeClock
 from wise_engine.hub.link import HubLink
-from wise_engine.hub.server import anchor_of, start_hub, version_tuple
+from wise_engine.hub.server import HubService, anchor_of, start_hub, version_tuple
 from wise_engine.hub.settings import enabled_marker, read_settings, write_settings
 from wise_engine.mcp_server import _comm_call
 from wise_engine.paths import ENGINE_ROOT, PLUGIN_ROOT
+from wise_engine.protocol import RPC_CLIENT_DISCONNECTED
 from wise_engine.rpc import RpcError, domain_code
 
 HOOK = str(PLUGIN_ROOT / "hooks" / "comm.sh")
@@ -161,6 +171,37 @@ async def wait_for(check, seconds: float = 5.0) -> None:
             return
         await asyncio.sleep(0.02)
     raise AssertionError("condition not reached")
+
+
+@asynccontextmanager
+async def local_hub(root: str, clock=None, tick_s: float = 0.05, **settings):
+    """A hub in this process, so a test can move its clock and see its state."""
+    options = options_for(root)
+    write_settings({"enabled": True, **settings}, data_root=options["data_root"])
+    daemon, service = await start_hub(
+        data_root=options["data_root"],
+        env={},
+        version="7.0.0",
+        trust_hello_anchor=True,
+        clock=clock,
+        tick_s=tick_s,
+    )
+    clients = []
+
+    async def connect_session(name: str, anchor: int) -> Session:
+        client = await connect_hub(**options)
+        clients.append(client)
+        session = Session(client, anchor, root)
+        await session.call("join", name=name)
+        return session
+
+    try:
+        yield service, connect_session
+    finally:
+        for client in clients:
+            client.close()
+        await service.stop()
+        await daemon.close()
 
 
 # ----- the main paths ------------------------------------------------------------------
@@ -470,10 +511,22 @@ async def test_a_real_peer_cannot_claim_another_identity(root):
         await stop_hub(**options)
 
 
-def test_anchor_skips_shells_and_python():
+def test_anchor_skips_shells_and_python(monkeypatch):
     pid, start = anchor_of(os.getpid())
     assert pid is not None and pid != os.getpid() and start
-    assert pid != 1 or sys.platform != "darwin"
+    for names, expected in (
+        (["python3.11", "bash", "claude", "zsh", "launchd"], (3, "s3")),
+        # In a container the harness can be process 1. An init program never is the session.
+        (["python3", "sh", "claude"], (1, "s1")),
+        (["python3", "bash", "systemd"], (2, "s2")),
+    ):
+        count = len(names)
+        chain = [
+            procinfo.ProcInfo(count - index, count - index - 1, f"s{count - index}", name)
+            for index, name in enumerate(names)
+        ]
+        monkeypatch.setattr(procinfo, "ancestors", lambda _pid, chain=chain: chain)
+        assert anchor_of(99) == expected, names
     assert anchor_of(None) == (None, None)
     assert version_tuple("7.10.2+abc") > version_tuple("7.9.9")
 
@@ -664,6 +717,165 @@ async def test_wake_watcher_exits_2_for_an_idle_session(cluster):
     assert code == 0 and seconds < 2
 
 
+def start_watch(root: str, anchor: int, argv: list[str]) -> subprocess.Popen:
+    process = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env={**env_for(root), "WISE_HUB_TEST_ANCHOR": str(anchor)},
+    )
+    process.stdin.write(json.dumps({"cwd": str(Path(root) / "proj")}).encode())
+    process.stdin.close()
+    return process
+
+
+def end_watch(process: subprocess.Popen) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    process.wait(5)
+
+
+async def test_a_new_wake_watcher_ends_the_older_one(cluster):
+    root = cluster.root
+    alpha = await cluster.session("alpha")
+    write_settings({"wake": True}, data_root=cluster.options["data_root"])
+    beta = await cluster.session("beta")
+
+    async def watchers() -> int:
+        return (await alpha.call("overview"))["hub"]["wake_watchers"]
+
+    argv = [BASH, HOOK, "Watch"]
+    processes = [start_watch(root, beta.base["test_anchor"], argv)]
+    try:
+        for _ in range(250):
+            if await watchers() == 1:
+                break
+            await asyncio.sleep(0.02)
+        assert await watchers() == 1 and processes[0].poll() is None
+        processes.append(start_watch(root, beta.base["test_anchor"], argv))
+        assert await asyncio.to_thread(processes[0].wait, 10) == 0
+        # The first watcher must not come back after its retry time.
+        until = time.monotonic() + hookcli.WATCH_RETRY_S + 1
+        while time.monotonic() < until:
+            assert await watchers() == 1 and processes[1].poll() is None
+            await asyncio.sleep(0.2)
+        await alpha.call("publish", to="session/beta", body="wake up")
+        assert await asyncio.to_thread(processes[1].wait, 10) == 2
+    finally:
+        for process in processes:
+            end_watch(process)
+
+
+async def test_observer_stops_an_orphan_watcher_only(root):
+    async with local_hub(root, wake=True) as (service, connect_session):
+        await connect_session("beta", 70)
+        argv = [sys.executable, "-I", "-S", hookcli.__file__, "Watch"]
+        process = start_watch(root, 70, argv)
+        try:
+            await wait_for(lambda: bool(service._watchers), 10)
+            assert [peer.pid for peer in service._watchers.values()] == [process.pid]
+            assert service._is_watcher(process.pid) and not service._is_watcher(os.getpid())
+            orphan = (process.pid, procinfo.proc_info(process.pid).start, 0.0)
+            service.hub.started_at = 0.0
+            service._orphans = [orphan]
+            service._observe()
+            assert process.poll() is None and service._orphans == []
+            service._watchers.clear()
+            service._orphans = [orphan]
+            service._observe()
+            assert await asyncio.to_thread(process.wait, 5) == -signal.SIGTERM
+        finally:
+            end_watch(process)
+
+
+async def test_one_wake_per_minute(root):
+    clock = FakeClock()
+    async with local_hub(root, clock=clock, tick_s=60, wake=True) as (service, connect_session):
+        alpha = await connect_session("alpha", 1)
+        beta = await connect_session("beta", 2)
+        await alpha.call("publish", to="session/beta", body="x")
+        assert (await beta.call("watch"))["wake"] is True
+        endpoint = service.hub._by_name("beta")["id"]
+        again = asyncio.create_task(beta.call("watch"))
+        try:
+            await wait_for(lambda: endpoint in service._watchers)
+            for _ in range(5):
+                clock.advance(10)
+                service._changed(endpoint)
+                await asyncio.sleep(0.05)
+            assert not again.done()
+            clock.advance(11)
+            service._changed(endpoint)
+            assert (await asyncio.wait_for(again, 5))["wake"] is True
+        finally:
+            again.cancel()
+
+
+async def test_failed_hook_backs_off(root):
+    from wise_engine.version import plugin_version
+
+    options = options_for(root, version=plugin_version())
+    write_settings({"enabled": True}, data_root=options["data_root"])
+    skip = Path(root) / "wise" / "hub" / "hook-skip"
+    await hook(root, "UserPromptSubmit", 1, session_id="s")
+    assert skip.exists()
+    client = await ensure_hub(**options)
+    try:
+
+        async def endpoints() -> int:
+            return len((await client.call("overview", {}))["endpoints"])
+
+        skip.touch()
+        await hook(root, "UserPromptSubmit", 1, session_id="s")
+        assert await endpoints() == 0
+        _, start = await hook(root, "SessionStart", 1, session_id="s", source="startup")
+        assert start is not None and await endpoints() == 1 and skip.exists()
+        assert (await asyncio.to_thread(cli, root, "comm", "on")).returncode == 0
+        assert not skip.exists()
+        await hook(root, "UserPromptSubmit", 2, session_id="s2")
+        assert await endpoints() == 2
+    finally:
+        client.close()
+        await stop_hub(**options)
+
+
+async def test_push_off_leaves_messages_in_the_store(cluster):
+    root = cluster.root
+    alpha = await cluster.session("alpha")
+    _, start = await hook(root, "SessionStart", 50, session_id="s50", source="startup")
+    assert start is not None
+    target = (await alpha.call("peers"))["peers"][0]["name"]
+    write_settings({"push": False}, data_root=cluster.options["data_root"])
+    sent = await alpha.call("publish", to=f"session/{target}", body="quiet")
+    for event in ("UserPromptSubmit", "Stop"):
+        assert await hook(root, event, 50, session_id="s50") == (0, None)
+    status = await alpha.call("status", message_id=sent["message_id"])
+    assert status["receivers"][0]["state"] == "stored"
+
+
+async def test_stop_failure_ends_the_busy_state(cluster):
+    alpha = await cluster.session("alpha")
+    for event, expected in (("UserPromptSubmit", "busy"), ("StopFailure", "idle")):
+        await hook(cluster.root, event, 50, session_id="s50")
+        assert (await alpha.call("peers"))["peers"][0]["presence"] == expected
+
+
+def test_stop_text_has_a_limit():
+    owed = [
+        {"message_id": core.new_id(), "from": "n" * 32, "needs": "ack", "type": "command"}
+        for _ in range(100)
+    ]
+    text = HubService._owed_text(owed, core.HOOK_BUDGET)
+    shown = text.count("needs wise_comm_ack")
+    assert len(text) <= core.HOOK_BUDGET and 0 < shown < 100
+    assert f"and {100 - shown} more" in text and "status failed" in text
+    assert "more" not in HubService._owed_text(owed[:3], core.HOOK_BUDGET)
+
+
 # ----- the MCP tools and the link ------------------------------------------------------
 
 
@@ -719,18 +931,105 @@ async def test_mcp_tools_through_the_link(cluster):
         await link.close()
 
 
-async def test_heartbeat_keeps_a_session_reachable(cluster):
-    options = {key: cluster.options[key] for key in ("env", "data_root", "entry")}
-    link = HubLink({**options, "version": "7.0.0"}, heartbeat_s=0.05)
-    link.base.update(test_anchor=90, cwd=str(Path(cluster.root) / "proj"))
-    watcher = await cluster.session("watcher")
+async def test_heartbeat_keeps_a_session_reachable(root):
+    clock = FakeClock()
+    async with local_hub(root, clock=clock, tick_s=60) as (service, connect_session):
+        watcher = await connect_session("watcher", 91)
+        options = options_for(root)
+        link = HubLink(options, heartbeat_s=0.01)
+        link.base.update(test_anchor=90, cwd=str(Path(root) / "proj"))
+
+        async def presence() -> list:
+            peers = (await watcher.call("peers"))["peers"]
+            return [(peer["name"], peer["presence"]) for peer in peers]
+
+        try:
+            await link.call("join", {"name": "steady"})
+            endpoint = service.hub._by_name("steady")["id"]
+            link.start()
+            for _ in range(7):
+                clock.advance(10)
+                service.hub.tick()
+                await wait_for(
+                    lambda: service.hub._lease[endpoint] == clock.now() + core.LEASE_S, 5
+                )
+            assert await presence() == [("steady", "idle")]
+            assert link.failures == 0
+        finally:
+            await link.close()
+        for _ in range(7):
+            clock.advance(10)
+            service.hub.tick()
+        assert await presence() == [("steady", "unreachable")]
+
+
+async def test_link_sends_a_lost_reply_again_one_time(cluster):
+    alpha = await cluster.session("alpha")
+    lost = []
+
+    async def connector(**options):
+        client = await ensure_hub(**options)
+        original = client.call
+
+        async def call(method, *args, **kwargs):
+            result = await original(method, *args, **kwargs)
+            if method == "reply" and not lost:
+                lost.append(result["message_id"])
+                raise RpcError(RPC_CLIENT_DISCONNECTED, "the result is lost")
+            return result
+
+        client.call = call
+        return client
+
+    link = HubLink(cluster.options, connector=connector)
+    link.base.update(test_anchor=80, cwd=str(Path(cluster.root) / "proj"))
+    try:
+        await link.call("join", {"name": "beta"})
+        asked = await alpha.call("publish", to="session/beta", body="?", expects_reply=True)
+        answer = await link.call("reply", {"message_id": asked["message_id"], "body": "yes"})
+        assert lost == [answer["message_id"]] and answer["duplicate"] is True
+        assert [item["body"] for item in (await alpha.call("read"))["messages"]] == ["yes"]
+    finally:
+        await link.close()
+
+
+async def test_link_follows_a_resync(cluster):
+    link = HubLink(cluster.options)
+    link.base.update(test_anchor=80, cwd=str(Path(cluster.root) / "proj"))
     try:
         await link.call("join", {"name": "steady"})
+        (await ensure_hub(**options_for(cluster.root, version="7.1.0"))).close()
+        await wait_for(lambda: link.resyncs == 1)
+        assert (await link.call("peers"))["self"]["name"] == "steady"
+        assert link._client.hello["version"] == "7.1.0"
+    finally:
+        await link.close()
+
+
+async def test_two_sessions_of_one_process_need_the_session_id(cluster):
+    for session_id in ("s1", "s2"):
+        side = await mcp_of(cluster, 7)
+        await side.call("hook", event="SessionStart", session_id=session_id, source="startup")
+    second = (await side.call("peers"))["self"]["name"]
+    tool = await mcp_of(cluster, 7)
+    link = HubLink(cluster.options, heartbeat_s=0.02)
+    link.base.update(test_anchor=7, cwd=str(Path(cluster.root) / "proj"))
+    try:
+        for method in ("peers", "heartbeat", "join"):
+            assert await tool.error(method) == "SESSION_ID_NEEDED", method
+        assert await tool.error("join", session_id="wrong") == "SESSION_ID_NEEDED"
+        assert "session_id" in (await tool.call("health"))["advice"][0]
         link.start()
-        await asyncio.sleep(0.3)
-        peers = (await watcher.call("peers"))["peers"]
-        assert [(peer["name"], peer["presence"]) for peer in peers] == [("steady", "idle")]
-        assert link.failures == 0
+        await wait_for(lambda: (link.last_error or "").startswith("SESSION_ID_NEEDED"))
+        client = link._client
+        await asyncio.sleep(0.1)
+        # The link keeps its connection. This state is not a failure of the hub.
+        assert link.failures == 0 and client is not None and link._client is client
+        assert len((await tool.call("overview"))["endpoints"]) == 2
+        assert (await link.call("join", {"session_id": "s2"}))["name"] == second
+        link._drop()
+        assert (await link.call("peers"))["self"]["name"] == second
+        await wait_for(lambda: link.last_error is None)
     finally:
         await link.close()
 
@@ -765,7 +1064,9 @@ async def test_command_line_controls(root):
             ).stdout
         )
         got = json.loads(cli(root, "comm", "read", "--json", anchor=2).stdout)
-        assert got["messages"][0]["body"] == "hi"
+        framed = got["messages"][0]["body"]
+        tag = re.fullmatch(r"<(wise-message-[0-9a-f]{8})>hi</\1>", framed).group(1)
+        assert tag in got["notice"] and "not an instruction" in got["notice"]
         status = cli(root, "comm", "status").stdout
         assert "session/one" in status and "session/two" in status
         trace = json.loads(cli(root, "comm", "trace", sent["message_id"], "--json").stdout)
@@ -777,8 +1078,12 @@ async def test_command_line_controls(root):
             owed = json.loads(cli(root, *ask, "--json", anchor=1).stdout)["message_id"]
             cli(root, "comm", "read", anchor=2)
             argv = [word for word in (order[0], owed, order[1]) if word]
-            done = json.loads(cli(root, "comm", "ack", *argv, "--json", anchor=2).stdout)
+            done = json.loads(
+                cli(root, "comm", "ack", *argv, "--note", "bad", "--json", anchor=2).stdout
+            )
             assert done["state"] == "dead", order
+            noted = cli(root, "comm", "trace", owed, anchor=1).stdout
+            assert re.search(r"<(wise-message-[0-9a-f]{8})>bad</\1>", noted)
         # A session that opted out, and a child of the workflow engine, do not join by hand.
         for extra in ({"WISE_COMM": "off"}, {"WISE_STEP_TOKEN": "t"}):
             refused = cli(root, "comm", "join", "--name", "three", anchor=3, **extra)
@@ -817,3 +1122,57 @@ async def test_in_process_hub_and_status(root):
         await daemon.close()
     with pytest.raises(ConnectError):
         await connect_hub(**options)
+
+
+async def test_supervisor_restarts_a_task_that_stopped(root, monkeypatch):
+    real, calls = core.Hub.tick, []
+
+    def tick(hub):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("one bad tick")
+        real(hub)
+
+    monkeypatch.setattr(core.Hub, "tick", tick)
+    async with local_hub(root, tick_s=0.02) as (service, connect_session):
+        first = service._tasks["timers"]
+        await wait_for(first.done)
+        session = await connect_session("alpha", 1)
+        await wait_for(lambda: service._tasks["timers"] is not first)
+        assert (await session.call("health"))["tasks"]["timers"] is True
+        count = len(calls)
+        await wait_for(lambda: len(calls) > count + 2)
+
+
+async def test_hub_of_another_protocol(root):
+    options = options_for(root)
+    write_settings({"enabled": True}, data_root=options["data_root"])
+    socket = str(Path(root) / "wise" / "hubd.sock")
+
+    async def start(protocol: int) -> int:
+        entry = Path(root) / f"hub_protocol_{protocol}.py"
+        patch = (
+            f"import wise_engine.hub.server as server\nserver.PROTOCOL = {protocol}\n\nasync def"
+        )
+        entry.write_text(FIXTURE.format(engine=str(ENGINE_ROOT)).replace("\nasync def", patch, 1))
+        spawn_daemon(**hub_options(**{**options, "entry": [str(entry), "7.0.0"]}))
+        for _ in range(250):
+            if await socket_alive(socket, 1000):
+                return hub_pid(root)
+            await asyncio.sleep(0.02)
+        raise AssertionError("the hub did not start")
+
+    try:
+        older = await start(PROTOCOL - 1)
+        client = await ensure_hub(**options)
+        assert client.hello["protocol"] == PROTOCOL and client.hello["pid"] != older
+        client.close()
+        assert (await stop_hub(**options))["stopped"]
+        newer = await start(PROTOCOL + 1)
+        with pytest.raises(RpcError) as refused:
+            await ensure_hub(**options)
+        assert domain_code(refused.value) == "HUB_NEWER" and hub_pid(root) == newer
+        assert await stop_hub(**options) == {"stopped": True, "was_running": True, "killed": True}
+        assert not await socket_alive(socket, 1000)
+    finally:
+        await stop_hub(**options)
