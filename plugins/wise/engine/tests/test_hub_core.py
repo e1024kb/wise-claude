@@ -73,6 +73,18 @@ def code(call) -> str:
     return error.value.code
 
 
+def test_session_id_is_not_a_credential(world):
+    """Another process that knows a session id gets its own endpoint, not the first one."""
+    first = world.hub.open_session(
+        Identity(500, "s", "hook"), cwd=str(world.root / "proj"), session_id="known"
+    )
+    other = Identity(501, "s", "mcp")
+    assert world.hub.resolve(other, "known") is None
+    second = world.hub.open_session(other, cwd=str(world.root / "proj"), session_id="known")
+    assert second["endpoint_id"] != first["endpoint_id"] and second["name"] != first["name"]
+    assert world.hub.resolve(Identity(500, "s", "mcp"), "known") == first["endpoint_id"]
+
+
 def test_join_names_and_rebind(world):
     a = world.session("alpha")
     identity = Identity(world.pid, "s", "hook")

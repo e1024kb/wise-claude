@@ -47,15 +47,37 @@ def root():
         yield directory
 
 
-def env_for(root: str, version: str = "7.0.0") -> dict[str, str]:
+FIXTURE = """import asyncio, signal, sys
+sys.path.insert(0, {engine!r})
+from wise_engine.daemon import parse_daemon_args, path_opts_from
+from wise_engine.hub.server import start_hub
+
+async def main():
+    options = path_opts_from(parse_daemon_args(["serve", *sys.argv[2:]]), {{}})
+    daemon, service = await start_hub(**options, version=sys.argv[1], trust_hello_anchor=True)
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, lambda: asyncio.create_task(daemon.close("signal")))
+    await daemon.closed
+    await service.stop()
+
+asyncio.run(main())
+"""
+
+
+def env_for(root: str) -> dict[str, str]:
     return {
-        "WISE_HUB_TEST_VERSION": version,
         "HOME": root,
         "XDG_DATA_HOME": root,
         "PATH": os.environ.get("PATH", ""),
-        "WISE_HUB_TEST_IDENTITY": "1",
         "WISE_PYTHON": sys.executable,
     }
+
+
+def trusting_hub(root: str, version: str) -> list[str]:
+    """A hub that takes the identity of a client from the call. Only a test starts it."""
+    entry = Path(root) / "hub_fixture.py"
+    entry.write_text(FIXTURE.format(engine=str(ENGINE_ROOT)))
+    return [str(entry), version]
 
 
 def options_for(root: str, **extra) -> dict:
@@ -64,7 +86,8 @@ def options_for(root: str, **extra) -> dict:
         "connect_timeout_ms": 300,
         "version": "7.0.0",
         **extra,
-        "env": env_for(root, extra.get("version", "7.0.0")),
+        "env": env_for(root),
+        "entry": trusting_hub(root, extra.get("version", "7.0.0")),
     }
 
 
@@ -174,6 +197,21 @@ async def test_request_waits_for_the_reply(cluster):
     await beta.call("reply", message_id=got["messages"][0]["message_id"], body="later")
     again = await alpha.call("await_reply", message_id=late["message_id"], wait_s=2)
     assert again["reply"]["body"] == "later"
+    # A receiver that refuses ends the wait at once, with its note.
+    refuser = asyncio.create_task(beta.call("read", wait_s=5))
+    start = time.monotonic()
+    waiting = asyncio.create_task(
+        alpha.call("request", to="session/beta", body="deploy?", wait_s=20)
+    )
+    item = (await refuser)["messages"][0]
+    await beta.call("ack", message_id=item["message_id"], status="failed", note="not my job")
+    refused = await waiting
+    assert refused["reply"] is None and refused["request"] == "failed"
+    assert refused["receivers"][0]["note"] == "not my job" and time.monotonic() - start < 5
+    kinds = [
+        row["kind"] for row in (await alpha.call("trace", message_id=item["message_id"]))["audit"]
+    ]
+    assert kinds == ["publish", "deliver", "dead"]
 
 
 async def test_child_asks_parent_and_only_parent_commands(cluster):
@@ -412,7 +450,7 @@ async def test_commands_are_off_by_default(root):
 async def test_a_real_peer_cannot_claim_another_identity(root):
     """Without the test switch the hub takes the identity from the socket, not from the call."""
     options = options_for(root)
-    options["env"] = {**options["env"], "WISE_HUB_TEST_IDENTITY": "0"}
+    del options["entry"]
     write_settings({"enabled": True}, data_root=options["data_root"])
     one = await ensure_hub(**options)
     two = await ensure_hub(**options)
@@ -430,6 +468,7 @@ async def test_a_real_peer_cannot_claim_another_identity(root):
 def test_anchor_skips_shells_and_python():
     pid, start = anchor_of(os.getpid())
     assert pid is not None and pid != os.getpid() and start
+    assert pid != 1 or sys.platform != "darwin"
     assert anchor_of(None) == (None, None)
     assert version_tuple("7.10.2+abc") > version_tuple("7.9.9")
 
@@ -476,6 +515,24 @@ async def test_hook_never_starts_or_waits_for_the_hub(root):
     assert not (Path(root) / "wise" / "hubd.sock").exists()
     code, out, _ = run_hook(root, "Stop", 1, {"session_id": "s"})
     assert (code, out) == (0, "")
+
+
+async def test_hook_default_python_and_engine_children(cluster, tmp_path):
+    root = cluster.root
+    await cluster.session("alpha")
+    (tmp_path / "python3").symlink_to(sys.executable)
+    path = f"{tmp_path}:/usr/bin:/bin"
+    payload = {"session_id": "s40", "source": "startup"}
+    code, out, _ = run_hook(root, "SessionStart", 40, payload, WISE_PYTHON="", PATH=path)
+    assert code == 0 and "session/proj" in out
+    # A child of the workflow engine, and a session that opted out, stay out of messaging.
+    for extra in ({"WISE_STEP_TOKEN": "t"}, {"WISE_COMM": "off"}):
+        assert run_hook(root, "SessionStart", 41, payload, **extra)[:2] == (0, "")
+    link = HubLink({"env": {**env_for(root), "WISE_STEP_TOKEN": "t"}})
+    assert link.enabled() is False
+    # No Python on the path: the hook still exits 0 with no output.
+    code, out, _ = run_hook(root, "SessionStart", 42, payload, WISE_PYTHON="", PATH="/usr/bin:/bin")
+    assert code == 0
 
 
 async def test_hook_pushes_messages_into_a_session(cluster):
@@ -567,7 +624,7 @@ async def test_wake_watcher_exits_2_for_an_idle_session(cluster):
 
 
 async def test_mcp_tools_through_the_link(cluster):
-    options = {key: cluster.options[key] for key in ("env", "data_root")}
+    options = {key: cluster.options[key] for key in ("env", "data_root", "entry")}
     link = HubLink({**options, "version": "7.0.0", "connect_timeout_ms": 300}, heartbeat_s=0.05)
     link.base.update(test_anchor=80, cwd=str(Path(cluster.root) / "proj"))
 
@@ -605,7 +662,7 @@ async def test_mcp_tools_through_the_link(cluster):
 
 
 async def test_heartbeat_keeps_a_session_reachable(cluster):
-    options = {key: cluster.options[key] for key in ("env", "data_root")}
+    options = {key: cluster.options[key] for key in ("env", "data_root", "entry")}
     link = HubLink({**options, "version": "7.0.0"}, heartbeat_s=0.05)
     link.base.update(test_anchor=90, cwd=str(Path(cluster.root) / "proj"))
     watcher = await cluster.session("watcher")
@@ -634,9 +691,12 @@ def cli(root: str, *argv: str, anchor: int = 1) -> subprocess.CompletedProcess:
     )
 
 
-def test_command_line_controls(root):
+async def test_command_line_controls(root):
+    from wise_engine.version import plugin_version
+
     assert "off" in cli(root, "comm", "status").stderr
     assert cli(root, "comm", "on").returncode == 0
+    (await ensure_hub(**options_for(root, version=plugin_version()))).close()
     try:
         assert json.loads(cli(root, "comm", "settings").stdout)["enabled"] is True
         assert cli(root, "comm", "join", "--name", "one", anchor=1).returncode == 0

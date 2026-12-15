@@ -1221,6 +1221,13 @@ class Hub:
             (now, now + message["ack_wait_s"], delivery["id"]),
         )
         row = self.db.execute("SELECT * FROM deliveries WHERE id=?", (delivery["id"],)).fetchone()
+        self._audit(
+            "deliver",
+            delivery["receiver_id"],
+            message["id"],
+            attempt=row["attempts"],
+            **({"observed": True} if delivery["observed"] else {}),
+        )
         if closes:
             self._close_delivery(row, "processed", "delivered", None)
             row = self.db.execute(
@@ -1263,11 +1270,20 @@ class Hub:
             "('stored','delivered','claimed')",
             (delivery["message_id"],),
         ).fetchone()[0]
+        if not delivery["observed"] and reason != "delivered":
+            self._audit(state, delivery["receiver_id"], delivery["message_id"], reason=reason)
         if open_left == 0:
             self.db.execute(
                 "UPDATE messages SET closed_at=? WHERE id=? AND closed_at IS NULL",
                 (now, delivery["message_id"]),
             )
+            if state in ("dead", "undeliverable"):
+                # No receiver can answer any more. The request does not wait for its deadline.
+                self.db.execute(
+                    "UPDATE messages SET request_state='failed' WHERE id=? AND "
+                    "request_state='open'",
+                    (delivery["message_id"],),
+                )
 
     def _delivery(self, endpoint_id: str, message_id: str) -> tuple[sqlite3.Row, sqlite3.Row]:
         delivery = self.db.execute(
@@ -1338,7 +1354,6 @@ class Hub:
                 self._close_delivery(delivery, "dead", "failed", note)
                 return {"state": "dead"}
             self._close_delivery(delivery, "processed", "acked", note)
-            self._audit("ack", endpoint_id, message_id)
             return {"state": "processed"}
 
     def pending(self, endpoint_id: str) -> dict[str, Any]:

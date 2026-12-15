@@ -46,6 +46,10 @@ class HubLink:
         }
 
     def enabled(self) -> bool:
+        """Messaging is on, and this process is not a child that the workflow engine started."""
+        env = self.options.get("env", os.environ)
+        if env.get("WISE_STEP_TOKEN") or env.get("WISE_COMM", "").lower() == "off":
+            return False
         return enabled_marker(self.options.get("env"), self.options.get("data_root")).exists()
 
     async def _open(self) -> Client:

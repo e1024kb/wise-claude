@@ -88,11 +88,11 @@ def proc_info(pid: int) -> ProcInfo | None:
 
 
 def ancestors(pid: int, limit: int = 32) -> list[ProcInfo]:
-    """Return the process and its parents, nearest first, without pid 0 and 1."""
+    """Return the process and its parents, nearest first, up to and with pid 1."""
     chain: list[ProcInfo] = []
     seen: set[int] = set()
     current = pid
-    while current > 1 and current not in seen and len(chain) < limit:
+    while current >= 1 and current not in seen and len(chain) < limit:
         seen.add(current)
         info = proc_info(current)
         if info is None:

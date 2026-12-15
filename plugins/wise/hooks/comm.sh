@@ -13,12 +13,14 @@
 #     0.3 s call limit (1 s at Stop, 2.5 s at SessionStart).
 #   • ALWAYS exits 0 with no output on any error. The one exception is the
 #     Watch event (asyncRewake): exit 2 wakes an idle session for a message.
+#   • A child that the workflow engine started (WISE_STEP_TOKEN is set) and a
+#     session with WISE_COMM=off do not join: same fast exit.
 #   • Bash 3.2 compatible (macOS default).
 
 set +e
 
 MARKER="${XDG_DATA_HOME:-$HOME/.local/share}/wise/hub/enabled"
-if [ ! -e "$MARKER" ]; then
+if [ ! -e "$MARKER" ] || [ -n "${WISE_STEP_TOKEN:-}" ] || [ "${WISE_COMM:-}" = "off" ]; then
   cat >/dev/null 2>&1
   exit 0
 fi

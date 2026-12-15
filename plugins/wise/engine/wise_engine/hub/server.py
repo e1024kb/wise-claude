@@ -45,6 +45,9 @@ WRAPPER_RE = re.compile(
     r"(python[0-9.]*|Python|sh|bash|zsh|dash|fish|ksh|env|uv|uvx|timeout|nohup|sudo|login|"
     r"pytest|engine\.sh|wise-engine)$"
 )
+INIT_RE = re.compile(
+    r"(launchd|systemd|init|tini|dumb-init|docker-init|s6-svscan|runit|catatonit)$"
+)
 MUTATING_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolBatch", "Stop")
 
 
@@ -58,10 +61,14 @@ def anchor_of(pid: int | None) -> tuple[int | None, str | None]:
 
     A hook, the MCP process and a CLI call of one session all start below the
     same harness process. Shells and Python launchers between them do not count.
+    Process 1 counts only when it is not an init program: in a container the
+    harness can be process 1.
     """
     if pid is None:
         return None, None
     chain = procinfo.ancestors(pid)
+    if chain and chain[-1].pid == 1 and INIT_RE.fullmatch(Path(chain[-1].comm).name):
+        chain = chain[:-1]
     if not chain:
         return None, None
     for info in chain[1:]:
@@ -365,11 +372,15 @@ class HubService:
             if reply is not None:
                 return {**status, "reply": reply}
             left = deadline - asyncio.get_running_loop().time()
-            if left <= 0 or ctx.signal.is_set() or status.get("request") == "timeout":
+            closed = status.get("request") in ("timeout", "failed")
+            if left <= 0 or ctx.signal.is_set() or closed:
                 return {
                     **status,
                     "reply": None,
-                    "next": "the reply arrives in your context, or call wise_comm_await_reply",
+                    "next": "no reply will come; see the receivers"
+                    if closed
+                    else "the reply arrives in your context, or call wise_comm_request "
+                    "with message_id to wait more",
                 }
             await self._wait(endpoint, left, ctx)
 
@@ -767,12 +778,8 @@ async def hub_command(argv: list[str], io: Any) -> int:
                 if key in ("env", "data_root", "socket_path", "lock_path", "log_path", "idle_ms")
             }
             try:
-                trusted = env.get("WISE_HUB_TEST_IDENTITY") == "1"
                 daemon, service = await start_hub(
-                    **serve,
-                    version=env.get("WISE_HUB_TEST_VERSION") if trusted else None,
-                    log=lambda line: io.out(f"{utc_now()} {line}\n"),
-                    trust_hello_anchor=trusted,
+                    **serve, log=lambda line: io.out(f"{utc_now()} {line}\n")
                 )
             except DaemonError as error:
                 if error.code == "ALREADY_RUNNING":
