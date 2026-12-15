@@ -12,7 +12,7 @@ from typing import Any
 from . import procinfo
 from .daemon import DaemonPaths, count_active_runs, daemon_paths, read_lock, rotate_log
 from .paths import ENGINE_ROOT
-from .protocol import RPC_CLIENT_TIMEOUT
+from .protocol import RPC_CLIENT_DISCONNECTED, RPC_CLIENT_TIMEOUT
 from .rpc import RpcClient, RpcError, domain_code, domain_error
 from .scheduler import UNDEFINED
 from .version import source_build_id
@@ -85,6 +85,7 @@ async def connect(**options: Any) -> Client:
         hello = await rpc.call(
             "hello",
             {
+                **options.get("hello_extra", {}),
                 "version": options["version"] if "version" in options else source_build_id(),
                 "client": options.get("client", "wise-engine"),
             },
@@ -221,9 +222,11 @@ async def ensure_daemon(**options: Any) -> Client:
         if error.code == RPC_CLIENT_TIMEOUT:
             await replace_hung_daemon(error, **options)
             return await ensure_daemon(**{**options, "hung_attempts": 1})
-        if domain_code(error) != "DAEMON_VERSION_MISMATCH":
+        # A daemon that died between the connect and the hello closes the connection.
+        dropped = error.code == RPC_CLIENT_DISCONNECTED
+        if not dropped and domain_code(error) != "DAEMON_VERSION_MISMATCH":
             raise
-        result = await stop_daemon(**options)
+        result = {"stopped": True} if dropped else await stop_daemon(**options)
         if not result["stopped"]:
             # Never force it: the busy daemon serves active runs to the end,
             # then exits on the idle request above and the next call starts
@@ -248,6 +251,9 @@ async def ensure_daemon(**options: Any) -> Client:
             return await connect(**options)
         except ConnectError as error:
             last_error = error
+        except RpcError as error:
+            if error.code != RPC_CLIENT_DISCONNECTED:
+                raise
         await asyncio.sleep(0.1)
     detail = f" ({last_error}); see {paths.log_path}" if last_error else ""
     raise ConnectError(

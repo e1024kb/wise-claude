@@ -429,7 +429,7 @@ async def test_default_module_entry_stdio_handshake_and_tool(root, child):
         await send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         assert len(
             json.loads(await asyncio.wait_for(process.stdout.readline(), 2))["result"]["tools"]
-        ) == (4 if child else 8)
+        ) == (4 if child else 20)
         await send(
             {
                 "jsonrpc": "2.0",

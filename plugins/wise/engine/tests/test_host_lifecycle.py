@@ -281,7 +281,7 @@ def test_codex_real_engine_no_model_control(profile):
             process.stdin.write(b'{"method":"initialized"}\n')
             inventory = await request("mcpServerStatus/list", {})
             server = next(row for row in inventory["data"] if row["name"] == "wise-engine")
-            assert len(server["tools"]) == 8
+            assert len(server["tools"]) == 20
             thread = (
                 await request(
                     "thread/start",
@@ -387,7 +387,7 @@ def test_each_native_host_connects_real_python_server(profile, host):
         elif host == "claude":
             assert "Connected" in text, text
         else:
-            assert "8 tools" in text, text
+            assert "20 tools" in text, text
         try:
             assert await cli(home, host, env, "status") == []
         finally:

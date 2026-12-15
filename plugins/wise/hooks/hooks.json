@@ -1,5 +1,5 @@
 {
-  "description": "wise hooks. SessionEnd: ingest the finished session transcript into the local insights ledger (no LLM, no network, never blocks exit). SessionStart and SubagentStart: add the short ASD-STE100 writing-style rule to the context (fixed text, no network, opt out with WISE_STE=off). See CONTRIBUTING.md §2.4 (Hooks).",
+  "description": "wise hooks. SessionEnd: ingest the finished session transcript into the local insights ledger (no LLM, no network, never blocks exit). SessionStart and SubagentStart: add the short ASD-STE100 writing-style rule to the context (fixed text, no network, opt out with WISE_STE=off). Wise messaging (comm.sh, off by default: one file test in bash, then exit): SessionStart, UserPromptSubmit, PostToolBatch and Stop give the session the messages that other sessions sent through the local hub; SessionEnd and StopFailure update presence; SubagentStart and PreToolUse keep the communicator in the main session; an asyncRewake Stop hook wakes an idle session only when the user set wake. Standard library only, local unix socket, no network. See CONTRIBUTING.md §2.4 (Hooks).",
   "hooks": {
     "SessionEnd": [
       {
@@ -7,6 +7,15 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-end-ingest.sh\""
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" SessionEnd",
+            "timeout": 2
           }
         ]
       }
@@ -20,6 +29,15 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" SessionStart",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SubagentStart": [
@@ -29,6 +47,81 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start-style.sh\" SubagentStart",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" SubagentStart",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" UserPromptSubmit",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" PostToolBatch",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" Stop",
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" Watch",
+            "asyncRewake": true,
+            "timeout": 43200
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" StopFailure",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*__wise_comm_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" PreToolUse",
+            "timeout": 3
           }
         ]
       }
