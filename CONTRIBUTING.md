@@ -375,10 +375,10 @@ The messaging hook meets the bar this way:
   runs with `python3 -I -S`. It never imports the engine.
 - **Bounded work.** It never starts the hub. It connects in at most 150 ms
   and waits at most 0.3 s for a call (1 s at `Stop`, 2.5 s at
-  `SessionStart`). After a failed connect it skips the next 30 seconds.
+  `SessionStart`), then at most 0.3 s to confirm the result. After a failed connect it skips the next 30 seconds.
 - **Never fails the session.** It always exits 0 with no output on an error.
   Two outputs are deliberate: the `Stop` block while a reply is owed (at
-  most 3 times in a row), and exit 2 of the `asyncRewake` watcher, which runs
+  most 3 times in a row until the next prompt or tool use), and exit 2 of the `asyncRewake` watcher, which runs
   only when the user set `wake`.
 - **Narrow matcher.** `PreToolUse` matches only `mcp__.*__wise_comm_.*`, and
   it denies those tools only inside a subagent.

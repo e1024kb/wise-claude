@@ -27,6 +27,8 @@ class RpcError(Exception):
         super().__init__(message)
         self.code = code
         self.data = data
+        # The daemon process that did not answer, set by `client.connect` at a timeout.
+        self.process: tuple[int, str] | None = None
 
     def to_json(self) -> dict[str, Any]:
         result = {"code": self.code, "message": str(self)}

@@ -10,7 +10,7 @@ from typing import Any
 from ..client import ConnectError
 from ..daemon import parse_daemon_args, path_opts_from
 from ..rpc import RpcError, domain_code
-from .client import connect_hub, ensure_hub, stop_hub
+from .client import call_confirmed, connect_hub, ensure_hub, stop_hub
 from .render import frame
 from .settings import DEFAULTS, hub_dir, read_settings, write_settings
 
@@ -141,7 +141,13 @@ async def comm_command(argv: list[str], io: Any) -> int:
                 (await ensure_hub(**paths)).close()
             if sub == "off":
                 # The store keeps its messages. The hub leaves so that no process stays behind.
-                await stop_hub(**paths)
+                stopped = await stop_hub(**paths)
+                if not stopped["stopped"]:
+                    io.err(
+                        "Wise messaging is off, but the hub process did not stop"
+                        f" ({stopped.get('reason', 'it still answers')}). Run `comm off` again.\n"
+                    )
+                    return 1
             _show(io, settings, as_json, f"Wise messaging is {sub}.")
             return 0
         if sub == "set":
@@ -227,7 +233,11 @@ async def comm_command(argv: list[str], io: Any) -> int:
                     params["wait_s"] = wait
                 _show(
                     io,
-                    frame(await client.call(sub, params, timeout_ms=wait * 1000 + 15_000)),
+                    frame(
+                        await call_confirmed(client, sub, params, timeout_ms=wait * 1000 + 15_000)
+                        if sub == "request"
+                        else await client.call(sub, params, timeout_ms=15_000)
+                    ),
                     as_json,
                 )
             elif sub == "read":
@@ -240,7 +250,11 @@ async def comm_command(argv: list[str], io: Any) -> int:
                 }
                 _show(
                     io,
-                    frame(await client.call("read", params, timeout_ms=wait * 1000 + 15_000)),
+                    frame(
+                        await call_confirmed(
+                            client, "read", params, timeout_ms=wait * 1000 + 15_000
+                        )
+                    ),
                     as_json,
                 )
             elif sub == "claim":

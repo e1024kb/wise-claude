@@ -656,8 +656,9 @@ async def test_a_daemon_that_does_not_stop_is_an_error_and_keeps_its_socket(root
     socket = Path(root) / "engined.sock"
     socket.write_text("the socket of a live daemon")
     monkeypatch.setattr(procinfo, "stop_process", lambda pid, start=None, grace_s=2.0: False)
+    info = procinfo.proc_info(os.getpid())
     with pytest.raises(RpcError) as error:
-        await client_module.kill_daemon(daemon_paths(data_root=root, env={}), os.getpid(), "wise-x")
+        await client_module.kill_daemon(daemon_paths(data_root=root, env={}), info, "wise-x")
     assert domain_code(error.value) == "DAEMON_HUNG"
     assert socket.exists()
 
@@ -713,3 +714,23 @@ async def test_daemon_that_changes_during_the_hung_check(root, monkeypatch, firs
     monkeypatch.setattr(module, "spawn_daemon", lambda **_options: pytest.fail("not needed"))
     assert await ensure_daemon(data_root=root, env={}, version="x") == "client"
     assert steps == []
+
+
+async def test_a_daemon_that_started_after_the_timeout_is_not_stopped(root, monkeypatch):
+    from wise_engine import client as module
+    from wise_engine import procinfo
+    from wise_engine.protocol import RPC_CLIENT_TIMEOUT
+    from wise_engine.rpc import RpcError
+
+    async def listens_now(*_args, **_options):
+        return procinfo.ProcInfo(4242, 1, "new", "python")
+
+    async def kill(*_args):
+        pytest.fail("the daemon that listens now did not hang")
+
+    monkeypatch.setattr(module, "daemon_process", listens_now)
+    monkeypatch.setattr(module, "kill_daemon", kill)
+    error = RpcError(RPC_CLIENT_TIMEOUT, "no hello")
+    error.process = (4242, "old")
+    options = {"data_root": root, "env": {}, "hung_attempts": 1}
+    assert await module.replace_hung_daemon(error, **options) is None

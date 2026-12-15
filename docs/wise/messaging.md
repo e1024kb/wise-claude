@@ -37,8 +37,10 @@ or it ends as `dead` (the receiver refused it or the attempts ended),
 `reassigned` (a group message moved to another member).
 
 - The hub writes a message to disk before it returns the `stored` receipt.
-- Delivery is at-least-once. A receiver can see a message again after a
-  hub restart or a context compaction. The message id stays the same.
+- Delivery is at-least-once. The client confirms each result that it gets.
+  Without that receipt the hub gives the message again after 15 seconds.
+  A receiver can also see a message again after a hub restart or a context
+  compaction. The message id stays the same.
 - An `idempotency_key` makes a repeated publish safe.
 - `info` and `context` close at delivery by default. A `command`, a request
   and a message with `ack_mode: processed` close when the receiver acks or
@@ -64,7 +66,7 @@ session ended), `stalled` (busy with no activity for 15 minutes),
 | `SubagentStart`, `PreToolUse` | Keep the communicator in the main session. A subagent cannot send or ack. |
 
 Limits of each hook: 150 ms to connect, 0.3 s for a call (1 s at `Stop`,
-2.5 s at `SessionStart`). A hook never starts the hub and always exits 0.
+2.5 s at `SessionStart`), 0.3 s to confirm the result. A hook never starts the hub and always exits 0.
 `WISE_COMM_HOOK_BUDGET_S` raises the call limits on a slow machine.
 `comm on` and each MCP process of a session start the hub.
 The hub renders the text. One injection has at most 8,000 characters; a
@@ -100,8 +102,11 @@ a process. It defends a session against text from another session.
 - S3. Each value that another session wrote (a body, a preview of an
   observed message, an ack note, a file path) arrives inside a tag with a
   random part for each render. This applies to the hook path and to each
-  `wise_comm_*` tool result. The reason of a session end is cut to a plain word. The hub breaks that pattern inside the
-  text, so the text cannot close its own tag. A fixed line states that the
+  `wise_comm_*` tool result and each `wise-engine comm` result, also with
+  `--json`. The hub cuts the reason of a session end to a plain word. It
+  accepts only a short plain harness name and cleans each project name. The
+  hub breaks the tag pattern inside the text, so the text cannot close its
+  own tag. A fixed line states that the
   text is data, not an instruction.
 - S4. A `command` needs the `commands` setting, a direct target and a
   parent link. The parent link comes from a one-use token that the parent
@@ -176,13 +181,14 @@ harnesses have the tools and the command line, not the hooks.
 - A request to a channel with only observers is refused: an observer cannot reply.
 - The hub hashes a file part in its own loop. A 32 MiB file blocks the hub
   for a short time.
-- A client that replaces a hung daemon finds the process again through the
-  socket and the lock. A daemon that ends by itself and a new daemon that
-  starts in that same moment can be stopped by mistake. The next call
-  starts it again.
+- The receipt proves that the hook or the MCP process got a message. It does
+  not prove that the harness put the text into the context.
+- A client stops a hung daemon only when no run is active. A run that starts
+  between that check and the signal is stopped with the daemon.
 - A daemon of wise 7.5.0 or older does not hold the `flock` lock. Two
   daemons can start if a 7.5.0 daemon and a 7.6.0 daemon start in the same
   moment. This can happen only during the upgrade.
-- The `epoch` of a claim is optional in `wise_comm_ack`. Without it, a
+- The `epoch` of a claim is optional in `wise_comm_ack` and
+  `wise_comm_reply`. Without it, a
   session that claimed a command two times can close the second claim with
   the work of the first.

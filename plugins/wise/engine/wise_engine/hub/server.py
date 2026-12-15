@@ -246,14 +246,15 @@ class HubService:
         try:
             await asyncio.wait(waits, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for task in waits:
-                task.cancel()
-            await asyncio.gather(*waits, return_exceptions=True)
+            # Remove the event first: a disconnect can cancel this call in the `gather` below.
             waiting = self._events.get(endpoint)
             if waiting is not None:
                 waiting.discard(event)
                 if not waiting:
                     self._events.pop(endpoint, None)
+            for task in waits:
+                task.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
 
     # ----- handlers --------------------------------------------------------
 
@@ -290,6 +291,7 @@ class HubService:
                 "request": self.request,
                 "await_reply": self.await_reply,
                 "read": self.read,
+                "received": self.received,
                 "claim": self.claim,
                 "ack": self.ack,
                 "reply": self.reply,
@@ -397,10 +399,10 @@ class HubService:
         wait_s = self._wait_s(params)
         deadline = asyncio.get_running_loop().time() + wait_s
         while True:
-            reply = self.hub.reply_for(endpoint, message_id)
+            found = self.hub.reply_for(endpoint, message_id, params.get("receipt") is True)
             status = self.hub.status(endpoint, message_id)
-            if reply is not None:
-                return {**status, "reply": reply}
+            if found is not None:
+                return {**status, "reply": found["messages"][0], **self._receipt(found)}
             left = deadline - asyncio.get_running_loop().time()
             closed = status.get("request") in ("timeout", "failed")
             if left <= 0 or ctx.signal.is_set() or closed:
@@ -420,6 +422,15 @@ class HubService:
                 }
             await self._wait(endpoint, left, ctx)
 
+    @staticmethod
+    def _receipt(fetched: dict[str, Any]) -> dict[str, Any]:
+        return {"receipt": fetched["receipt"]} if "receipt" in fetched else {}
+
+    def received(self, params: dict[str, Any], ctx: CallContext) -> Any:
+        """The client has the messages of the last result. See `Hub.received`."""
+        endpoint = self._endpoint(params, ctx, create=False)
+        return self.hub.received(endpoint, params.get("deliveries"), params.get("events"))
+
     async def read(self, params: dict[str, Any], ctx: CallContext) -> Any:
         self._require_enabled()
         endpoint = self._endpoint(params, ctx)
@@ -431,6 +442,7 @@ class HubService:
                 limit=int(params.get("limit", 20)),
                 include_open=params.get("include_open") is True,
                 message_id=params.get("message_id"),
+                receipt=params.get("receipt") is True,
             )
             left = deadline - asyncio.get_running_loop().time()
             if result["messages"] or result["events"] or left <= 0 or ctx.signal.is_set():
@@ -456,6 +468,7 @@ class HubService:
             endpoint,
             {key: value for key, value in params.items() if key != "to"},
             in_reply_to=params["message_id"],
+            epoch=params.get("epoch"),
         )
 
     def status(self, params: dict[str, Any], ctx: CallContext) -> Any:
@@ -512,6 +525,7 @@ class HubService:
             return {}
         peer = self._greet({**params, "client_kind": "hook"}, ctx)
         cwd = str(params.get("cwd") or os.getcwd())
+        receipt = params.get("receipt") is True
         if event == "SessionStart":
             source = params.get("source")
             opened = self.hub.open_session(
@@ -532,9 +546,14 @@ class HubService:
                 peer.endpoint,
                 budget=HOOK_BUDGET - len(text) - 1,
                 include_open=source == "compact",
+                receipt=receipt,
             )
             more = render(opened["name"], fetched)
-            return {"context": text + ("\n" + more if more else ""), "name": opened["name"]}
+            return {
+                "context": text + ("\n" + more if more else ""),
+                "name": opened["name"],
+                **self._receipt(fetched),
+            }
         endpoint = peer.endpoint or self.hub.resolve(peer.identity, peer.session_id)
         if endpoint is None:
             if event not in MUTATING_HOOK_EVENTS:
@@ -559,21 +578,31 @@ class HubService:
             self.hub.touch(endpoint, busy=True)
             if not settings["push"]:
                 return {}
-            fetched = self.hub.fetch(endpoint, budget=HOOK_BUDGET)
-            return {"context": render(name, fetched), "summary": summary(fetched)}
+            fetched = self.hub.fetch(endpoint, budget=HOOK_BUDGET, receipt=receipt)
+            return {
+                "context": render(name, fetched),
+                "summary": summary(fetched),
+                **self._receipt(fetched),
+            }
         if event == "Stop":
             self.hub.touch(endpoint)
             pending = self.hub.pending(endpoint)
             if settings["push"] and (pending["stored"] or pending["owed"]):
                 if self.hub.count_block(endpoint):
-                    fetched = self.hub.fetch(endpoint, budget=HOOK_BUDGET - STOP_RESERVE)
+                    fetched = self.hub.fetch(
+                        endpoint, budget=HOOK_BUDGET - STOP_RESERVE, receipt=receipt
+                    )
                     owed = self.hub.pending(endpoint)["owed"]
                     rendered = render(name, fetched)
                     lines = [rendered] if rendered else []
                     if owed:
                         lines.append(self._owed_text(owed, HOOK_BUDGET - len(rendered or "") - 1))
                     if lines:
-                        return {"block": "\n".join(lines), "summary": summary(fetched)}
+                        return {
+                            "block": "\n".join(lines),
+                            "summary": summary(fetched),
+                            **self._receipt(fetched),
+                        }
             self.hub.touch(endpoint, busy=False)
             self._changed(endpoint)
             return {"watch": settings["wake"]}
@@ -731,7 +760,7 @@ class HubService:
             import subprocess
 
             command = subprocess.run(
-                ["ps", "-o", "command=", "-p", str(pid)],
+                ["ps", "-ww", "-o", "command=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
                 timeout=2,

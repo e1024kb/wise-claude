@@ -11,7 +11,7 @@ from ..client import (
     ConnectError,
     _paths,
     connect,
-    daemon_pid,
+    daemon_process,
     ensure_daemon,
     raw_connect,
     socket_alive,
@@ -96,6 +96,23 @@ async def connect_hub(**options: Any) -> Client:
     return await connect(**hub_options(**options))
 
 
+async def call_confirmed(
+    client: Client, method: str, params: dict[str, Any], *, timeout_ms: float | None = None
+) -> Any:
+    """Call a method that hands out messages, then tell the hub that the result is here.
+
+    When the result or the confirmation is lost, the hub gives the messages again.
+    """
+    result = await client.call(method, {**params, "receipt": True}, timeout_ms=timeout_ms)
+    receipt = result.pop("receipt", None) if isinstance(result, dict) else None
+    if receipt:
+        try:
+            await client.call("received", {**params, **receipt}, timeout_ms=5000)
+        except (RpcError, OSError):
+            pass
+    return result
+
+
 async def stop_hub(**options: Any) -> dict[str, Any]:
     options = hub_options(**options)
     paths = _paths(options)
@@ -111,10 +128,10 @@ async def stop_hub(**options: Any) -> dict[str, Any]:
         # A hub that hangs, or a hub of another protocol, cannot take the shutdown call.
         if error.code != RPC_CLIENT_TIMEOUT and domain_code(error) != "HUB_PROTOCOL_MISMATCH":
             raise
-        pid = await daemon_pid(paths, timeout)
-        if pid is None:
+        info = await daemon_process(paths, timeout, error)
+        if info is None:
             raise
-        await kill_daemon(paths, pid, "wise-hubd")
+        await kill_daemon(paths, info, "wise-hubd")
         return {"stopped": True, "was_running": True, "killed": True}
     try:
         await client.call("shutdown", {"when": "now", "force": True})

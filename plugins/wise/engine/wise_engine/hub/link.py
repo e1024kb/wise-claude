@@ -13,7 +13,7 @@ from ..client import Client, ConnectError
 from ..protocol import RPC_CLIENT_DISCONNECTED
 from ..rpc import RpcError, domain_code
 from . import SESSION_ID_NEEDED
-from .client import ensure_hub
+from .client import call_confirmed, ensure_hub
 from .settings import enabled_marker
 
 HEARTBEAT_S = 10.0
@@ -98,7 +98,10 @@ class HubLink:
                 self._drop()
                 client = await self._open()
             try:
-                result = await client.call(method, payload, timeout_ms=timeout_ms)
+                if method in ("read", "request", "await_reply"):
+                    result = await call_confirmed(client, method, payload, timeout_ms=timeout_ms)
+                else:
+                    result = await client.call(method, payload, timeout_ms=timeout_ms)
                 self.failures = 0
                 if method == "join" and payload.get("session_id"):
                     # A new connection must name the same session again.

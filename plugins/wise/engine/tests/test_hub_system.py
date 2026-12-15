@@ -1176,3 +1176,83 @@ async def test_hub_of_another_protocol(root):
         assert not await socket_alive(socket, 1000)
     finally:
         await stop_hub(**options)
+
+
+async def test_a_hook_confirms_what_it_gave_to_the_session(cluster):
+    root = cluster.root
+    alpha = await cluster.session("alpha")
+    await hook(root, "SessionStart", 70, session_id="s70", source="startup")
+    target = (await alpha.call("peers"))["peers"][0]["name"]
+    sent = await alpha.call("publish", to=f"session/{target}", body="hi")
+    # This client takes the result and goes away with no receipt, like a hook at its time limit.
+    gone = await cluster.session()
+    gone.base.update(test_anchor=70, client_kind="hook", session_id="s70")
+    lost = await gone.call("hook", event="UserPromptSubmit", receipt=True)
+    assert "hi" in lost["context"]
+    state = await alpha.call("status", message_id=sent["message_id"])
+    assert state["receivers"][0]["state"] == "delivered"
+    second = await alpha.call("publish", to=f"session/{target}", body="again")
+    _, pushed = await hook(root, "UserPromptSubmit", 70, session_id="s70")
+    assert "again" in pushed["hookSpecificOutput"]["additionalContext"]
+    state = await alpha.call("status", message_id=second["message_id"])
+    assert state["receivers"][0]["state"] == "processed"
+
+
+async def test_a_failed_publish_returns_its_key(monkeypatch):
+    from wise_engine.mcp_server import DaemonUnavailableError, _comm_call
+
+    class Link:
+        keys: list = []
+
+        def enabled(self):
+            return True
+
+        async def call(self, method, args, timeout_ms=None):
+            self.keys.append(args["idempotency_key"])
+            raise DaemonUnavailableError("CONNECT_FAILED", "down")
+
+    link = Link()
+    for method, args in (
+        ("publish", {"to": "session/a", "body": "x"}),
+        ("request", {"to": "session/a", "body": "x"}),
+        ("reply", {"message_id": "m", "body": "x", "idempotency_key": "mine"}),
+    ):
+        result = await _comm_call(f"wise_comm_{method}", args, link)
+        error = json.loads(result.content[0].text)["error"]
+        assert error["code"] == "COMMUNICATOR_UNHEALTHY"
+        assert error["idempotency_key"] == link.keys[-1]
+    assert link.keys[-1] == "mine" and len(set(link.keys)) == 3
+
+
+async def test_comm_off_reports_a_hub_that_stays(root, monkeypatch):
+    from types import SimpleNamespace
+
+    from wise_engine.hub import cli as module
+
+    async def stays(**_options):
+        return {"stopped": False, "was_running": True, "reason": "no accept"}
+
+    monkeypatch.setattr(module, "stop_hub", stays)
+    out, err = [], []
+    io = SimpleNamespace(env=env_for(root), out=out.append, err=err.append)
+    assert await module.comm_command(["off"], io) == 1
+    assert out == [] and "no accept" in err[0]
+    assert not (Path(root) / "wise" / "hub" / "enabled").exists()
+
+
+async def test_a_cancelled_wait_leaves_no_event(root):
+    from types import SimpleNamespace
+
+    from wise_engine.hub.server import HubService
+
+    service = SimpleNamespace(_events={})
+    ctx = SimpleNamespace(signal=asyncio.Event())
+    wait = asyncio.create_task(HubService._wait(service, "e1", 30, ctx))
+    await asyncio.sleep(0)
+    for event in service._events["e1"]:
+        event.set()
+    while service._events:
+        await asyncio.sleep(0)
+    wait.cancel()
+    await asyncio.gather(wait, return_exceptions=True)
+    assert service._events == {}

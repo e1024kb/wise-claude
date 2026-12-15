@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib.resources import files
@@ -576,15 +577,24 @@ async def _comm_call(name: str, args: dict[str, Any], comm: HubLink) -> CallTool
             return error_result(
                 "BAD_TARGET", "wise_comm_request needs `to` and `body`, or `message_id`"
             )
+    key = {}
+    if method in ("publish", "request", "reply"):
+        # The caller gets the key with a failure, so that it can send the same message again.
+        key = {"idempotency_key": args.get("idempotency_key") or f"mcp-{uuid.uuid4()}"}
+        args = {**args, **key}
     try:
         return ok_result(frame(await comm.call(method, args, timeout_ms=timeout_ms)))
     except DaemonUnavailableError as error:
-        return error_result("COMMUNICATOR_UNHEALTHY", str(error), hint=COMM_UNHEALTHY_HINT)
+        return error_result("COMMUNICATOR_UNHEALTHY", str(error), hint=COMM_UNHEALTHY_HINT, **key)
     except RpcError as error:
         if error.code == -32000:
             return to_error_result(error)
         return error_result(
-            "COMMUNICATOR_UNHEALTHY", str(error), rpc_code=error.code, hint=COMM_UNHEALTHY_HINT
+            "COMMUNICATOR_UNHEALTHY",
+            str(error),
+            rpc_code=error.code,
+            hint=COMM_UNHEALTHY_HINT,
+            **key,
         )
 
 

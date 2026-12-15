@@ -184,6 +184,7 @@ COMM_TOOLS: list[dict[str, Any]] = [
             "type": {"type": "string", "enum": ["info", "context"], "default": "info"},
             "parts": {"type": "array", "items": {"type": "object"}},
             "idempotency_key": {"type": "string"},
+            "epoch": {"type": "integer", "description": "The epoch from wise_comm_claim."},
         },
         ["message_id", "body"],
     ),

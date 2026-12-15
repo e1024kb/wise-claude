@@ -92,7 +92,10 @@ async def connect(**options: Any) -> Client:
             timeout_ms=timeout,
         )
         return Client(rpc, hello, paths.socket_path)
-    except BaseException:
+    except BaseException as error:
+        if isinstance(error, RpcError) and error.code == RPC_CLIENT_TIMEOUT:
+            info = await _peer_process(reader, writer)
+            error.process = (info.pid, info.start) if info is not None else None
         rpc.close()
         await asyncio.shield(rpc.task)
         raise
@@ -162,31 +165,47 @@ def spawn_daemon(**options: Any) -> dict[str, Any]:
 HUNG_ATTEMPTS = 3
 
 
-async def daemon_pid(paths: DaemonPaths, timeout_ms: float) -> int | None:
-    """Return the pid that listens on the socket, when it is also the lock holder."""
+async def daemon_process(
+    paths: DaemonPaths, timeout_ms: float, error: Exception | None = None
+) -> procinfo.ProcInfo | None:
+    """Return the process that listens on the socket, when it is also the lock holder.
+
+    `error` is the timeout of an earlier call. Its process must be the one that listens now:
+    a daemon that started after that call did not hang.
+    """
     try:
-        _, writer = await raw_connect(paths.socket_path, timeout_ms)
+        reader, writer = await raw_connect(paths.socket_path, timeout_ms)
     except ConnectError:
         return None
     try:
-        peer = procinfo.peer_pid(writer.get_extra_info("socket"))
+        info = await _peer_process(reader, writer)
     finally:
         writer.close()
     holder = read_lock(paths.lock_path)
-    if peer is not None and holder is not None and peer != holder:
+    if info is None or (holder is not None and info.pid != holder):
         return None
-    return peer if peer is not None else holder
+    hung = getattr(error, "process", None)
+    return info if hung is None or hung == (info.pid, info.start) else None
 
 
-async def kill_daemon(paths: DaemonPaths, pid: int, label: str) -> None:
-    """Stop the daemon process `pid`. The next daemon removes the socket after it has the lock."""
-    info = procinfo.proc_info(pid)
-    stopped = await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
-    if not stopped:
+async def _peer_process(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> procinfo.ProcInfo | None:
+    """Read the identity of the peer while its connection is open, so its pid is not reused."""
+    pid = procinfo.peer_pid(writer.get_extra_info("socket"))
+    info = procinfo.proc_info(pid) if pid is not None else None
+    await asyncio.sleep(0.01)
+    return None if reader.at_eof() or writer.is_closing() else info
+
+
+async def kill_daemon(paths: DaemonPaths, info: procinfo.ProcInfo, label: str) -> None:
+    """Stop one daemon process. The next daemon removes the socket after it has the lock."""
+    if not await asyncio.to_thread(procinfo.stop_process, info.pid, info.start):
         raise domain_error(
             "DAEMON_HUNG",
-            f"{label} (pid {pid}) on {paths.socket_path} does not stop; stop the process by hand",
-            {"pid": pid},
+            f"{label} (pid {info.pid}) on {paths.socket_path} does not stop; "
+            "stop the process by hand",
+            {"pid": info.pid},
         )
 
 
@@ -209,17 +228,23 @@ async def replace_hung_daemon(error: Exception, **options: Any) -> Client | None
                 return None
             if retry.code != RPC_CLIENT_TIMEOUT:
                 raise
+            error = retry
             continue
         except ConnectError as retry:
             if retry.code != "CONNECT_TIMEOUT":
                 return None
             continue
         return client
-    pid = await daemon_pid(paths, timeout)
+    info = await daemon_process(paths, timeout)
+    hung = getattr(error, "process", None)
+    if info is not None and hung is not None and hung != (info.pid, info.start):
+        # Another daemon took the place of the one that did not answer.
+        return None
+    pid = info.pid if info is not None else None
     label = f"wise-{options.get('name', 'engined')}"
     guard = options.get("hung_guard")
     active = guard() if guard is not None else count_active_runs(paths.runs_root)
-    if pid is None or active:
+    if info is None or active:
         reason = (
             f"it serves {active} active run(s); stop it with `daemon stop --now --force`"
             if active
@@ -230,7 +255,7 @@ async def replace_hung_daemon(error: Exception, **options: Any) -> Client | None
             f"{label} on {paths.socket_path} does not answer ({error}); {reason}",
             {"pid": pid, "active_runs": active},
         ) from error
-    await kill_daemon(paths, pid, label)
+    await kill_daemon(paths, info, label)
     return None
 
 
@@ -333,10 +358,11 @@ async def stop_daemon(**options: Any) -> dict[str, Any]:
         if error.code != RPC_CLIENT_TIMEOUT or not (options.get("now") and options.get("force")):
             raise
         # A hung daemon cannot answer. `--now --force` is the explicit request to end it.
-        pid = await daemon_pid(paths, timeout)
-        if pid is None:
+        hung = await _peer_process(reader, writer)
+        info = await daemon_process(paths, timeout)
+        if info is None or info != hung:
             raise
-        await kill_daemon(paths, pid, f"wise-{options.get('name', 'engined')}")
+        await kill_daemon(paths, info, f"wise-{options.get('name', 'engined')}")
         return {"stopped": True, "was_running": True, "active_runs": 0, "killed": True}
     finally:
         rpc.close()

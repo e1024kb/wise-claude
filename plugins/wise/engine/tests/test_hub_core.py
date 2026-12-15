@@ -251,7 +251,7 @@ def test_request_and_reply(world):
     assert (
         code(lambda: world.hub.publish(b, body="again", in_reply_to=message)) == "ALREADY_REPLIED"
     )
-    answer = world.hub.reply_for(a, message)
+    answer = world.hub.reply_for(a, message)["messages"][0]
     assert answer["body"] == "all good" and answer["in_reply_to"] == message
     status = world.hub.status(a, message)
     assert status["request"] == "answered" and status["reply_id"] == reply["message_id"]
@@ -971,3 +971,82 @@ def test_context_rate_limit(world):
         world.step(61, alive=(a, b))
     assert code(lambda: send(context)) == "RATE_LIMITED"
     assert send(core.new_id())["stored"] is True
+
+
+def test_a_message_that_the_client_never_got_comes_again(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="hello")["message_id"]
+    lost = world.hub.fetch(b, budget=core.HOOK_BUDGET, receipt=True)
+    assert len(lost["receipt"]["deliveries"]) == 1
+    assert world.hub.status(a, message)["receivers"][0]["state"] == "delivered"
+    assert world.hub.pending(b)["owed"] == []
+    assert world.hub.fetch(b)["messages"] == []
+    world.step(core.RECEIPT_WAIT_S + 5, alive=(a, b))
+    again = world.hub.fetch(b, budget=core.HOOK_BUDGET, receipt=True)
+    assert again["messages"][0]["body"] == "hello" and again["messages"][0]["attempt"] == 2
+    # Only the receiver can confirm, and a second receipt changes nothing.
+    assert world.hub.received(a, **again["receipt"]) == {"closed": 0}
+    assert world.hub.received(b, **again["receipt"]) == {"closed": 1}
+    assert world.hub.received(b, **again["receipt"]) == {"closed": 0}
+    assert world.hub.status(a, message)["receivers"][0]["state"] == "processed"
+    assert code(lambda: world.hub.received(b, "x", [])) == "BAD_RECEIPT"
+
+
+def test_a_receipt_does_not_close_a_message_that_needs_an_ack(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="?", expects_reply=True)["message_id"]
+    got = world.hub.fetch(b, receipt=True)
+    assert "receipt" not in got
+    ids = [row["id"] for row in world.hub.db.execute("SELECT id FROM deliveries")]
+    assert world.hub.received(b, ids, []) == {"closed": 0}
+    world.hub.ack(b, message, note="done")
+    first = world.hub.fetch(a, receipt=True)
+    assert first["events"] and world.hub.fetch(a, receipt=True)["events"] == first["events"]
+    world.hub.received(a, **first["receipt"])
+    assert world.hub.fetch(a)["events"] == []
+
+
+def test_a_backward_clock_jump_moves_each_deadline_one_time(world):
+    a = world.session("a")
+    world.session("b")
+    send = lambda: world.hub.publish(  # noqa: E731
+        a, to="session/b", body="?", expects_reply=True, request_deadline_s=200
+    )["message_id"]
+    old = send()
+    world.step(100, alive=(a,))
+    recent = send()
+    world.clock.sleep(-50)
+    new = send()
+    world.hub.tick()
+    left = {
+        row["id"]: row["reply_deadline"] - world.clock.now()
+        for row in world.hub.db.execute("SELECT id, reply_deadline FROM messages")
+    }
+    assert left == {
+        old: pytest.approx(100),
+        recent: pytest.approx(200),
+        new: pytest.approx(200),
+    }
+
+
+def test_purge_removes_a_partial_backup_and_reports_a_failed_one(world, monkeypatch):
+    partial = Path(world.hub.db_path + ".bak.tmp")
+    partial.write_text("the body of a message")
+    monkeypatch.setattr(core.os, "replace", lambda *_args: (_ for _ in ()).throw(OSError("full")))
+    assert "backup_warning" in world.hub.purge()
+    assert not partial.exists() and not Path(world.hub.db_path + ".bak").exists()
+
+
+def test_a_reply_with_an_old_claim_epoch_is_refused(world):
+    parent = world.session("parent")
+    child = world.child(parent, "kid")
+    message = world.hub.publish(parent, to="session/kid", body="run", type="command")["message_id"]
+    world.hub.fetch(child)
+    epoch = world.hub.claim(child, message)["epoch"]
+    world.step(core.CLAIM_LEASE_S + 5, alive=(parent, child))
+    world.hub.claim(child, message)
+    reply = lambda epoch: world.hub.publish(  # noqa: E731
+        child, body="done", in_reply_to=message, epoch=epoch
+    )
+    assert code(lambda: reply(epoch)) == "SUPERSEDED"
+    assert reply(epoch + 1)["to"] == "session/parent"

@@ -12,6 +12,7 @@ import re
 import socket
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ PROTOCOL = 1
 CONNECT_S = 0.15
 BUDGET_S = {"SessionStart": 2.5, "Stop": 1.0, "Watch": 0.0}
 DEFAULT_BUDGET_S = 0.3
+RECEIPT_S = 0.3
 SKIP_S = 30.0
 WATCH_RETRIES = 120
 WATCH_RETRY_S = 5.0
@@ -85,8 +87,14 @@ class HubLine:
 
 
 def hub_call(
-    env: dict[str, str], method: str, params: dict[str, Any], budget_s: float | None, retry_s: float
+    env: dict[str, str],
+    method: str,
+    params: dict[str, Any],
+    budget_s: float | None,
+    retry_s: float,
+    deliver: Callable[[Any], None] | None = None,
 ) -> Any:
+    """Call the hub. `deliver` gives the answer to the harness before the hub gets the receipt."""
     start = time.monotonic()
     deadline = None if budget_s is None else start + budget_s
     while True:
@@ -101,13 +109,24 @@ def hub_call(
         line.call(
             "hello", {"version": "hook", "client": "wise-comm hook", "protocol": PROTOCOL}, deadline
         )
-        return line.call(method, params, deadline)
+        answer = line.call(method, params, deadline)
+        if deliver is not None:
+            deliver(answer)
+            if isinstance(answer, dict) and answer.get("receipt"):
+                try:
+                    line.call(
+                        "received", {**params, **answer["receipt"]}, time.monotonic() + RECEIPT_S
+                    )
+                except (OSError, ValueError):
+                    pass  # The hub gives the messages again.
+        return answer
     finally:
         line.close()
 
 
 def emit(value: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
 
 
 def context(event: str, text: str, note: str | None = None) -> dict[str, Any]:
@@ -117,6 +136,15 @@ def context(event: str, text: str, note: str | None = None) -> dict[str, Any]:
     if note:
         result["systemMessage"] = note
     return result
+
+
+def deliver(event: str, answer: Any) -> None:
+    if not isinstance(answer, dict):
+        return
+    if event == "Stop" and answer.get("block"):
+        emit({"decision": "block", "reason": answer["block"]})
+    elif event in ("SessionStart", "UserPromptSubmit", "PostToolBatch") and answer.get("context"):
+        emit(context(event, answer["context"], answer.get("summary")))
 
 
 def run(event: str, payload: dict[str, Any], env: dict[str, str]) -> int:
@@ -189,12 +217,13 @@ def run(event: str, payload: dict[str, Any], env: dict[str, str]) -> int:
             budget = max(budget, float(env.get("WISE_COMM_HOOK_BUDGET_S", "0")))
         except ValueError:
             pass
-        answer = hub_call(
+        hub_call(
             env,
             "hook",
-            params,
+            {**params, "receipt": True},
             budget,
             2.0 if event == "SessionStart" else 0.0,
+            lambda answer: deliver(event, answer),
         )
     except (OSError, ValueError):
         if event not in ("SessionStart", "Watch"):
@@ -202,13 +231,6 @@ def run(event: str, payload: dict[str, Any], env: dict[str, str]) -> int:
                 skip.touch()
             except OSError:
                 pass
-        return 0
-    if not isinstance(answer, dict):
-        return 0
-    if event == "Stop" and answer.get("block"):
-        emit({"decision": "block", "reason": answer["block"]})
-    elif event in ("SessionStart", "UserPromptSubmit", "PostToolBatch") and answer.get("context"):
-        emit(context(event, answer["context"], answer.get("summary")))
     return 0
 
 

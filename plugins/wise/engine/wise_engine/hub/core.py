@@ -40,6 +40,7 @@ MAX_BODY = 256 * 1024
 MAX_PART = 32 * 1024 * 1024
 MAX_DEPTH = 4
 GAP_S = 15.0
+RECEIPT_WAIT_S = 15.0
 QUIET_S = 2 * LEASE_S
 NEW_SESSION_GRACE_S = 120.0
 BODY_KEEP_S = 86_400.0
@@ -307,6 +308,7 @@ class Hub:
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
+        self._sync_clock()
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield self.db
@@ -316,6 +318,21 @@ class Hub:
             self._gone.clear()
             raise
         self._commit()
+
+    def _sync_clock(self) -> None:
+        """Move the open deadlines after a clock jump, before a call writes a new time."""
+        now = self.clock.now()
+        delta = now - self._tick_wall
+        if -5.0 <= delta <= GAP_S:
+            return
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self._shift(delta)
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        self._commit()
+        self._tick_wall = now
 
     def _commit(self) -> None:
         """Commit, then tell the server which endpoints changed. A failed commit tells nobody."""
@@ -390,28 +407,23 @@ class Hub:
     def _shift(self, gap: float) -> None:
         """Time passed while no session could work. Move every open deadline by that time."""
         db = self.db
-        # A row that a session wrote after the jump already has the new time. Move only the
-        # rows from before the jump: `old` is the last time on the old side of the jump.
-        now = self.clock.now()
-        old, side = (now - gap, "<=") if gap > 0 else (now, ">")
         db.execute(
             "UPDATE deliveries SET ack_deadline=ack_deadline+? "
-            f"WHERE state='delivered' AND ack_deadline IS NOT NULL AND delivered_at{side}?",
-            (gap, old),
+            "WHERE state='delivered' AND ack_deadline IS NOT NULL",
+            (gap,),
         )
         db.execute(
             "UPDATE deliveries SET claim_expires=claim_expires+?, claim_started=claim_started+? "
-            f"WHERE state='claimed' AND claim_started{side}?",
-            (gap, gap, old),
+            "WHERE state='claimed'",
+            (gap, gap),
         )
         db.execute(
-            f"UPDATE messages SET ttl_at=ttl_at+? WHERE closed_at IS NULL AND created_at{side}?",
-            (gap, old),
+            "UPDATE messages SET ttl_at=ttl_at+? WHERE closed_at IS NULL",
+            (gap,),
         )
         db.execute(
-            "UPDATE messages SET reply_deadline=reply_deadline+? "
-            f"WHERE request_state='open' AND created_at{side}?",
-            (gap, old),
+            "UPDATE messages SET reply_deadline=reply_deadline+? WHERE request_state='open'",
+            (gap,),
         )
         db.execute(
             "UPDATE endpoints SET tombstone_at=tombstone_at+? WHERE state='tombstone'", (gap,)
@@ -920,6 +932,7 @@ class Hub:
         parts: Any = None,
         context_id: str | None = None,
         in_reply_to: str | None = None,
+        epoch: int | None = None,
         expects_reply: bool = False,
         ack_mode: str | None = None,
         ttl_s: float | None = None,
@@ -962,7 +975,7 @@ class Hub:
             reply_delivery: sqlite3.Row | None = None
             late = False
             if in_reply_to is not None:
-                original, reply_delivery, late = self._reply_target(endpoint_id, in_reply_to)
+                original, reply_delivery, late = self._reply_target(endpoint_id, in_reply_to, epoch)
                 to = f"session/{original['sender_name']}"
                 context_id = original["context_id"]
             if not isinstance(to, str) or not to:
@@ -1056,7 +1069,7 @@ class Hub:
             return result
 
     def _reply_target(
-        self, endpoint_id: str, message_id: str
+        self, endpoint_id: str, message_id: str, epoch: int | None = None
     ) -> tuple[sqlite3.Row, sqlite3.Row, bool]:
         original = self.db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
         delivery = self.db.execute(
@@ -1079,6 +1092,8 @@ class Hub:
                 if delivery["claim_epoch"]
                 else "claim a command before you reply to it",
             )
+        if original["type"] == "command" and epoch not in (None, delivery["claim_epoch"]):
+            raise HubError("SUPERSEDED", "a newer claim owns this command")
         return original, delivery, original["request_state"] == "timeout"
 
     def _route(
@@ -1227,10 +1242,13 @@ class Hub:
         include_open: bool = False,
         message_id: str | None = None,
         peek: bool = False,
+        receipt: bool = False,
     ) -> dict[str, Any]:
         """Hand stored messages to the harness and record `delivered` in the same transaction.
 
         A hook budget limits the rendered text. What does not fit waits for the next call.
+        With `receipt`, the result names what the client must confirm with `received`. Until
+        then nothing closes, and a message that the client never got comes again.
         """
         now = self.clock.now()
         hook = budget <= HOOK_BUDGET and not message_id
@@ -1253,6 +1271,7 @@ class Hub:
                 )
                 params += [*states, max(1, min(int(limit), 100))]
             items: list[dict[str, Any]] = []
+            confirm: dict[str, list[int]] = {"deliveries": [], "events": []}
             # The intro line, with room for the count and for the longest name.
             base = len(INTRO) + 40 if hook else 0
             spent = base
@@ -1260,7 +1279,9 @@ class Hub:
                 message = db.execute(
                     "SELECT * FROM messages WHERE id=?", (delivery["message_id"],)
                 ).fetchone()
-                repeat = delivery["attempts"] > 0 and delivery["state"] == "stored"
+                closes = bool(delivery["observed"]) or message["ack_mode"] == "delivered"
+                # A message that closes at delivery comes again only when nobody got it.
+                repeat = delivery["attempts"] > 0 and delivery["state"] == "stored" and not closes
                 fits = spent + message["size"] <= budget
                 with_body = (fits and not (repeat and budget <= HOOK_BUDGET)) or bool(message_id)
                 if delivery["observed"] and budget <= HOOK_BUDGET:
@@ -1282,7 +1303,7 @@ class Hub:
                 elif with_body:
                     spent += message["size"]
                 if delivery["state"] == "stored" and not peek:
-                    delivery = self._mark_delivered(delivery, message, with_body, now)
+                    delivery = self._mark_delivered(delivery, message, with_body, now, receipt)
                 elif (
                     with_body
                     and delivery["state"] == "delivered"
@@ -1293,6 +1314,13 @@ class Hub:
                     delivery = db.execute(
                         "SELECT * FROM deliveries WHERE id=?", (delivery["id"],)
                     ).fetchone()
+                if (
+                    receipt
+                    and closes
+                    and (with_body or delivery["observed"])
+                    and delivery["state"] == "delivered"
+                ):
+                    confirm["deliveries"].append(delivery["id"])
                 item = self._item(delivery, message, with_body)
                 if drop_parts:
                     item.pop("parts", None)
@@ -1316,9 +1344,38 @@ class Hub:
                         if spent > budget:
                             break
                     events.append(entry)
-                    if not peek:
+                    if receipt:
+                        confirm["events"].append(event["id"])
+                    elif not peek:
                         db.execute("UPDATE events SET seen_at=? WHERE id=?", (now, event["id"]))
-            return {"messages": items, "events": events}
+            result: dict[str, Any] = {"messages": items, "events": events}
+            if confirm["deliveries"] or confirm["events"]:
+                result["receipt"] = confirm
+            return result
+
+    def received(self, endpoint_id: str, deliveries: Any, events: Any) -> dict[str, Any]:
+        """The client has the result of a `fetch` with `receipt`. Close what closes at delivery."""
+        for ids in (deliveries, events):
+            if not isinstance(ids, list) or not all(type(item) is int for item in ids):
+                raise HubError("BAD_RECEIPT", "a receipt has two lists of numbers")
+        closed = 0
+        with self._tx() as db:
+            for delivery_id in deliveries[:100]:
+                row = db.execute(
+                    "SELECT d.* FROM deliveries d JOIN messages m ON m.id=d.message_id "
+                    "WHERE d.id=? AND d.receiver_id=? AND d.state='delivered' "
+                    "AND (d.observed=1 OR m.ack_mode='delivered')",
+                    (delivery_id, endpoint_id),
+                ).fetchone()
+                if row is not None:
+                    self._close_delivery(row, "processed", "delivered", None)
+                    closed += 1
+            for event_id in events[:100]:
+                db.execute(
+                    "UPDATE events SET seen_at=? WHERE id=? AND endpoint_id=? AND seen_at IS NULL",
+                    (self.clock.now(), event_id, endpoint_id),
+                )
+        return {"closed": closed}
 
     def _rendered(
         self,
@@ -1334,13 +1391,22 @@ class Hub:
         return len(render_item(item, "0" * 8)) + 1
 
     def _mark_delivered(
-        self, delivery: sqlite3.Row, message: sqlite3.Row, with_body: bool, now: float
+        self,
+        delivery: sqlite3.Row,
+        message: sqlite3.Row,
+        with_body: bool,
+        now: float,
+        receipt: bool = False,
     ) -> sqlite3.Row:
         closes = bool(delivery["observed"]) or (message["ack_mode"] == "delivered" and with_body)
         self.db.execute(
             "UPDATE deliveries SET state='delivered', attempts=attempts+1, delivered_at=?, "
             "ack_deadline=? WHERE id=?",
-            (now, now + message["ack_wait_s"], delivery["id"]),
+            (
+                now,
+                now + (RECEIPT_WAIT_S if receipt and closes else message["ack_wait_s"]),
+                delivery["id"],
+            ),
         )
         row = self.db.execute("SELECT * FROM deliveries WHERE id=?", (delivery["id"],)).fetchone()
         self._audit(
@@ -1350,7 +1416,7 @@ class Hub:
             attempt=row["attempts"],
             **({"observed": True} if delivery["observed"] else {}),
         )
-        if closes:
+        if closes and not receipt:
             self._close_delivery(row, "processed", "delivered", None)
             row = self.db.execute(
                 "SELECT * FROM deliveries WHERE id=?", (delivery["id"],)
@@ -1605,8 +1671,10 @@ class Hub:
                 raise HubError("UNKNOWN_MESSAGE", "no message of yours has this id")
         return result
 
-    def reply_for(self, endpoint_id: str, message_id: str) -> dict[str, Any] | None:
-        """Return the first reply to a request of this endpoint, when it is stored for it."""
+    def reply_for(
+        self, endpoint_id: str, message_id: str, receipt: bool = False
+    ) -> dict[str, Any] | None:
+        """Return a `fetch` result with the first reply to a request of this endpoint."""
         row = self.db.execute(
             "SELECT m.id FROM messages m JOIN deliveries d ON d.message_id=m.id "
             "WHERE m.in_reply_to=? AND d.receiver_id=? ORDER BY m.created_at LIMIT 1",
@@ -1614,8 +1682,8 @@ class Hub:
         ).fetchone()
         if row is None:
             return None
-        found = self.fetch(endpoint_id, message_id=row["id"])["messages"]
-        return found[0] if found else None
+        found = self.fetch(endpoint_id, message_id=row["id"], receipt=receipt)
+        return found if found["messages"] else None
 
     def request_state(self, message_id: str) -> str | None:
         row = self.db.execute(
@@ -1715,7 +1783,8 @@ class Hub:
         # A copy of the store can still hold the bodies: the backup, the files of a damaged
         # store, the write-ahead log and the free pages. Remove or replace each one.
         directory, stem = Path(self.db_path).parent, Path(self.db_path).name
-        Path(self.db_path + ".bak").unlink(missing_ok=True)
+        for name in (".bak", ".bak.tmp"):
+            Path(self.db_path + name).unlink(missing_ok=True)
         copies = 0
         for old in directory.glob(f"{stem}.damaged-*"):
             old.unlink(missing_ok=True)
@@ -1728,7 +1797,8 @@ class Hub:
             self.log(f"hub: purge could not compact the store: {error}")
             result["warning"] = f"the store file can still hold old pages ({error})"
         self._last_backup = self.clock.now()
-        self.backup()
+        if not self.backup():
+            result["backup_warning"] = "there is no backup now: the new one failed; see hubd.log"
         result["old_copies_deleted"] = copies
         return result
 
@@ -1737,11 +1807,8 @@ class Hub:
     def tick(self) -> None:
         """Run every timer one time. The server calls this once per second."""
         now = self.clock.now()
-        delta = now - self._tick_wall
-        self._tick_wall = now
         with self._tx():
-            if delta > GAP_S or delta < -5.0:
-                self._shift(delta)
+            self._tick_wall = now
             self._expire_acks(now)
             self._expire_claims(now)
             self._assign_groups()
@@ -1925,7 +1992,7 @@ class Hub:
         db.execute("DELETE FROM endpoints WHERE state='gone' AND gone_at<=?", (old,))
         db.execute("DELETE FROM tokens WHERE created_at<=?", (old,))
 
-    def backup(self) -> None:
+    def backup(self) -> bool:
         target = self.db_path + ".bak"
         temporary = target + ".tmp"
         try:
@@ -1938,3 +2005,10 @@ class Hub:
             os.replace(temporary, target)
         except (sqlite3.Error, OSError) as error:
             self.log(f"hub: backup failed: {error}")
+            try:
+                # A part of a copy can hold bodies that a later purge must not miss.
+                Path(temporary).unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+        return True
