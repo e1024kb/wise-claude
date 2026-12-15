@@ -1,8 +1,10 @@
 """Turn deliveries into the text that a hook or a tool gives to the model.
 
-Only values that the hub made appear outside a message tag. The tag name has a
-random part for each render, and the hub breaks that pattern inside a body, so
-message text cannot close its own tag.
+Only values that the hub made appear outside a message tag: ids, validated
+names and addresses, states. Each value that another session wrote (a body, a
+preview, an ack note, a file path) goes inside a tag. The tag name has a random
+part for each render, and the hub breaks that pattern inside the text, so the
+text cannot close its own tag.
 """
 
 from __future__ import annotations
@@ -29,13 +31,13 @@ def _safe(body: str) -> str:
 
 
 def render_item(item: dict[str, Any], nonce: str) -> str:
+    tag = f"wise-message-{nonce}"
     if item.get("observed"):
         text = item.get("preview") or item.get("body", "")[:200]
         return (
             f"observed (read-only, do not act on it) · {item['from']} → {item['channel']} · "
-            f"id {item['message_id']}: {_safe(text)!r}"
+            f'id {item["message_id"]}:\n<{tag} observed="true">{_safe(text)}</{tag}>'
         )
-    tag = f"wise-message-{nonce}"
     attributes = (
         f'id="{item["message_id"]}" from="{item["from"]}" type="{item["type"]}" '
         f'channel="{item["channel"]}" attempt="{item["attempt"]}"'
@@ -51,25 +53,33 @@ def render_item(item: dict[str, Any], nonce: str) -> str:
         )
         if item.get("preview") and item.get("attempt", 1) <= 1:
             inner += f"\nStart of the body: {_safe(item['preview'])}"
-    lines = [f"<{tag} {attributes}>", inner, f"</{tag}>"]
+    lines = [f"<{tag} {attributes}>", inner]
     for part in item.get("parts", []):
-        lines.append(f"file part: {part['uri']} ({part['size']} bytes, sha256 {part['sha256']})")
+        lines.append(
+            f"file part: {_safe(str(part['uri']))} ({part['size']} bytes, sha256 {part['sha256']})"
+        )
+    lines.append(f"</{tag}>")
     need = NEEDS.get(item.get("needs", ""))
     if need:
         lines.append(need)
     return "\n".join(lines)
 
 
-def render_event(event: dict[str, Any]) -> str:
+def render_event(event: dict[str, Any], nonce: str) -> str:
     kind = event.get("kind")
     message = event.get("message_id")
+    tag = f"wise-message-{nonce}"
+    note = (
+        f'\n<{tag} note-from="{event.get("receiver")}">{_safe(str(event["note"]))}</{tag}>'
+        if event.get("note")
+        else ""
+    )
     if kind == "processed":
-        note = f" Note: {_safe(str(event['note']))!r}" if event.get("note") else ""
         return f"receipt · {event.get('receiver')} processed message {message}.{note}"
     if kind in ("dead", "undeliverable"):
         return (
             f"receipt · message {message} to {event.get('receiver')} is {kind} "
-            f"({event.get('reason')}). It was not processed."
+            f"({event.get('reason')}). It was not processed.{note}"
         )
     if kind == "request_timeout":
         return f"receipt · no reply to request {message} ({event.get('to')}) before the deadline."
@@ -97,7 +107,7 @@ def render(name: str, fetched: dict[str, Any]) -> str | None:
     if events:
         if not messages:
             lines.append(f"[Wise messaging] updates for this session ({name}).")
-        lines.extend(render_event(event) for event in events)
+        lines.extend(render_event(event, nonce) for event in events)
     return "\n".join(lines)
 
 

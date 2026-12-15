@@ -170,11 +170,17 @@ def run(event: str, payload: dict[str, Any], env: dict[str, str]) -> int:
                 sys.stderr.write(WAKE_LINE + "\n")
                 return 2
             return 0
+        budget = BUDGET_S.get(event, DEFAULT_BUDGET_S)
+        try:
+            # A slow machine can raise every limit. No value makes a limit shorter.
+            budget = max(budget, float(env.get("WISE_COMM_HOOK_BUDGET_S", "0")))
+        except ValueError:
+            pass
         answer = hub_call(
             env,
             "hook",
             params,
-            BUDGET_S.get(event, DEFAULT_BUDGET_S),
+            budget,
             2.0 if event == "SessionStart" else 0.0,
         )
     except (OSError, ValueError):

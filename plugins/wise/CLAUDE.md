@@ -471,8 +471,11 @@ one-liners below are the rule, not the argument for it.
 - **Wise messaging is off by default and stays local.** The hub never
   opens a network socket. While `hub/enabled` is absent, `hooks/comm.sh`
   exits after one file test and no hub runs. The hub takes a caller's
-  identity from the socket peer, never from the call; the test-only
-  identity switch exists only in the test fixture, never in `hub serve`.
+  identity from the socket peer, never from the call. Only a hub that a
+  test fixture starts with `trust_hello_anchor` reads the `test_anchor`
+  value that the clients can send; `hub serve` ignores it and has no
+  switch for it. Each value that another session wrote is rendered
+  inside the nonce tag (`hub/render.py`).
   `commands` and `wake` stay opt-in. The hook client
   (`hub/hookcli.py`) is standard library only and never starts the hub.
 - **`allowed-tools` in each skill is narrowly scoped.** Expanding it

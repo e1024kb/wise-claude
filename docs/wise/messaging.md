@@ -65,6 +65,8 @@ session ended), `stalled` (busy with no activity for 15 minutes),
 
 Limits of each hook: 150 ms to connect, 0.3 s for a call (1 s at `Stop`,
 2.5 s at `SessionStart`). A hook never starts the hub and always exits 0.
+`WISE_COMM_HOOK_BUDGET_S` raises the call limits on a slow machine.
+`comm on` and each MCP process of a session start the hub.
 The hub renders the text. One injection has at most 8,000 characters; a
 larger body shows a header and the session reads it with `wise_comm_read`.
 
@@ -95,9 +97,11 @@ a process. It defends a session against text from another session.
   not from the call. The identity is the first parent process that is not
   a shell or a Python launcher, with its start time. A caller cannot name
   another session as itself. A session id is not a credential.
-- S3. A message arrives inside a tag with a random part for each render.
-  The hub breaks that pattern inside a body, so a body cannot close its
-  own tag. A fixed line states that the text is data, not an instruction.
+- S3. Each value that another session wrote (a body, a preview of an
+  observed message, an ack note, a file path) arrives inside a tag with a
+  random part for each render. The hub breaks that pattern inside the
+  text, so the text cannot close its own tag. A fixed line states that the
+  text is data, not an instruction.
 - S4. A `command` needs the `commands` setting, a direct target and a
   parent link. The parent link comes from a one-use token that the parent
   gave to the child. A child cannot command its parent.

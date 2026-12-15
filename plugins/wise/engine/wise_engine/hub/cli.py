@@ -11,7 +11,7 @@ from ..client import ConnectError
 from ..daemon import parse_daemon_args, path_opts_from
 from ..rpc import RpcError, domain_code
 from .client import connect_hub, ensure_hub, stop_hub
-from .settings import DEFAULTS, read_settings, write_settings
+from .settings import DEFAULTS, hub_dir, read_settings, write_settings
 
 COMM_USAGE = """wise-engine comm <command> [options]
 
@@ -116,6 +116,10 @@ async def comm_command(argv: list[str], io: Any) -> int:
     try:
         if sub in ("on", "off"):
             settings = write_settings({"enabled": sub == "on"}, **scope)
+            if sub == "on":
+                # Start the hub now, so the next hook of each open session finds it.
+                (hub_dir(**scope) / "hook-skip").unlink(missing_ok=True)
+                (await ensure_hub(**paths)).close()
             if sub == "off":
                 # The store keeps its messages. The hub leaves so that no process stays behind.
                 await stop_hub(**paths)
