@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .daemon import DaemonPaths, daemon_paths, read_lock, rotate_log
+from . import procinfo
+from .daemon import DaemonPaths, count_active_runs, daemon_paths, read_lock, rotate_log
 from .paths import ENGINE_ROOT
-from .rpc import RpcClient, RpcError, domain_code
+from .protocol import RPC_CLIENT_TIMEOUT
+from .rpc import RpcClient, RpcError, domain_code, domain_error
 from .scheduler import UNDEFINED
 from .version import source_build_id
 
@@ -27,7 +29,7 @@ def _paths(options: dict[str, Any]) -> DaemonPaths:
     return daemon_paths(
         **{
             key: options[key]
-            for key in ("env", "home", "data_root", "socket_path", "lock_path", "log_path")
+            for key in ("env", "home", "data_root", "socket_path", "lock_path", "log_path", "name")
             if key in options
         }
     )
@@ -108,8 +110,7 @@ def spawn_daemon(**options: Any) -> dict[str, Any]:
         entry = [
             "-c",
             f"import sys,runpy;sys.path.insert(0,{str(ENGINE_ROOT)!r});runpy.run_module('wise_engine',run_name='__main__')",
-            "daemon",
-            "serve",
+            *options.get("serve_args", ("daemon", "serve")),
         ]
     args = [
         sys.executable,
@@ -157,10 +158,69 @@ def spawn_daemon(**options: Any) -> dict[str, Any]:
         os.close(fd)
 
 
+HUNG_ATTEMPTS = 3
+
+
+async def daemon_pid(paths: DaemonPaths, timeout_ms: float) -> int | None:
+    """Return the pid that listens on the socket, when it is also the lock holder."""
+    try:
+        _, writer = await raw_connect(paths.socket_path, timeout_ms)
+    except ConnectError:
+        return None
+    try:
+        peer = procinfo.peer_pid(writer.get_extra_info("socket"))
+    finally:
+        writer.close()
+    holder = read_lock(paths.lock_path)
+    if peer is not None and holder is not None and peer != holder:
+        return None
+    return peer if peer is not None else holder
+
+
+async def replace_hung_daemon(error: Exception, **options: Any) -> None:
+    """Stop a daemon that accepts a connection and does not answer `hello`."""
+    paths = _paths(options)
+    timeout = options.get("connect_timeout_ms", 2000)
+    for _ in range(max(0, options.get("hung_attempts", HUNG_ATTEMPTS) - 1)):
+        try:
+            client = await connect(**options)
+        except RpcError as retry:
+            if retry.code != RPC_CLIENT_TIMEOUT:
+                raise
+            continue
+        except ConnectError as retry:
+            if retry.code != "CONNECT_TIMEOUT":
+                return
+            continue
+        client.close()
+        return
+    pid = await daemon_pid(paths, timeout)
+    label = f"wise-{options.get('name', 'engined')}"
+    guard = options.get("hung_guard")
+    active = guard() if guard is not None else count_active_runs(paths.runs_root)
+    if pid is None or active:
+        reason = (
+            f"it serves {active} active run(s); stop it with `daemon stop --now --force`"
+            if active
+            else "its pid is not known"
+        )
+        raise domain_error(
+            "DAEMON_HUNG",
+            f"{label} on {paths.socket_path} does not answer ({error}); {reason}",
+            {"pid": pid, "active_runs": active},
+        ) from error
+    info = procinfo.proc_info(pid)
+    await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
+    Path(paths.socket_path).unlink(missing_ok=True)
+
+
 async def ensure_daemon(**options: Any) -> Client:
     try:
         return await connect(**options)
     except RpcError as error:
+        if error.code == RPC_CLIENT_TIMEOUT:
+            await replace_hung_daemon(error, **options)
+            return await ensure_daemon(**{**options, "hung_attempts": 1})
         if domain_code(error) != "DAEMON_VERSION_MISMATCH":
             raise
         result = await stop_daemon(**options)
@@ -175,8 +235,9 @@ async def ensure_daemon(**options: Any) -> Client:
                 "restarts on this version once they finish",
                 data,
             ) from error
-    except ConnectError:
-        pass
+    except ConnectError as error:
+        if error.code == "CONNECT_TIMEOUT":
+            await replace_hung_daemon(error, **options)
     paths = _paths(options)
     spawn_daemon(**options)
     timeout = options.get("start_timeout_ms", 5000)
@@ -238,6 +299,17 @@ async def stop_daemon(**options: Any) -> dict[str, Any]:
             request["force"] = True
         result = await rpc.call("shutdown", request)
         active_runs = result.get("active_runs", 0)
+    except RpcError as error:
+        if error.code != RPC_CLIENT_TIMEOUT or not (options.get("now") and options.get("force")):
+            raise
+        # A hung daemon cannot answer. `--now --force` is the explicit request to end it.
+        pid = await daemon_pid(paths, timeout)
+        if pid is None:
+            raise
+        info = procinfo.proc_info(pid)
+        await asyncio.to_thread(procinfo.stop_process, pid, info.start if info else None)
+        Path(paths.socket_path).unlink(missing_ok=True)
+        return {"stopped": True, "was_running": True, "active_runs": 0, "killed": True}
     finally:
         rpc.close()
     if result.get("accepted") is False:

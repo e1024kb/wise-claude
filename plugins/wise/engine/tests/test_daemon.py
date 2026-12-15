@@ -507,3 +507,123 @@ async def test_stale_socket_file_replaced(root):
     finally:
         client.close()
         await daemon.close()
+
+
+LOCK_RACER = (
+    "import sys,time\n"
+    "sys.path.insert(0,sys.argv[1])\n"
+    "from wise_engine.daemon import DaemonError,acquire_lock\n"
+    "while time.time()<float(sys.argv[3]):pass\n"
+    "try:\n"
+    " acquire_lock(sys.argv[2]);print('got',flush=True);time.sleep(0.4)\n"
+    "except DaemonError as error:print(error.code,flush=True)\n"
+)
+
+
+async def test_stale_lock_has_one_winner_across_processes(root):
+    from wise_engine.paths import ENGINE_ROOT
+
+    lock = Path(root) / "engined.lock"
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    lock.write_text(f"{dead.pid}\n")
+    start = str(__import__("time").time() + 0.5)
+    racers = [
+        subprocess.Popen(
+            [sys.executable, "-c", LOCK_RACER, str(ENGINE_ROOT), str(lock), start],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(8)
+    ]
+    results = [racer.communicate(timeout=20)[0].strip() for racer in racers]
+    assert results.count("got") == 1
+    assert results.count("ALREADY_RUNNING") == 7
+
+
+async def test_lock_ignores_reused_pid_and_respects_legacy_holder(root):
+    lock = root + "/lock"
+    # A live pid with the flock mark and no flock: the holder died and the pid was reused.
+    Path(lock).write_text(f"{os.getppid()}\nflock\n")
+    acquire_lock(lock)
+    assert read_lock(lock) == os.getpid()
+    with pytest.raises(DaemonError) as held:
+        acquire_lock(lock)
+    assert held.value.code == "ALREADY_RUNNING" and held.value.pid == os.getpid()
+    release_lock(lock)
+    assert not Path(lock).exists()
+    # A daemon from a build before the flock rule wrote the pid only.
+    Path(lock).write_text(f"{os.getppid()}\n")
+    with pytest.raises(DaemonError) as legacy:
+        acquire_lock(lock)
+    assert legacy.value.pid == os.getppid()
+
+
+def _fixture_daemon(root):
+    from wise_engine.paths import ENGINE_ROOT
+
+    entry = Path(root) / "daemon_fixture.py"
+    entry.write_text(
+        "import sys,asyncio,signal\n"
+        f"sys.path.insert(0,{str(ENGINE_ROOT)!r})\n"
+        "from wise_engine.daemon import start_daemon,parse_daemon_args,path_opts_from\n"
+        "async def main():\n"
+        " options=path_opts_from(parse_daemon_args(['serve',*sys.argv[2:]]),{})\n"
+        " daemon=await start_daemon(**options,version=sys.argv[1])\n"
+        " loop=asyncio.get_running_loop()\n"
+        " loop.add_signal_handler(signal.SIGTERM,lambda:asyncio.create_task(daemon.close('signal')))\n"
+        " await daemon.closed\n"
+        "asyncio.run(main())\n"
+    )
+    return {
+        "data_root": root,
+        "env": {},
+        "entry": [str(entry), "one"],
+        "version": "one",
+        "idle_ms": 5000,
+        "connect_timeout_ms": 150,
+    }
+
+
+async def test_hung_daemon_is_replaced(root):
+    import signal
+
+    options = _fixture_daemon(root)
+    first = await ensure_daemon(**options)
+    pid = first.hello["pid"]
+    first.close()
+    os.kill(pid, signal.SIGSTOP)
+    second = None
+    try:
+        second = await ensure_daemon(**options)
+        assert second.hello["pid"] != pid
+        assert not pid_alive(pid) or os.waitpid(pid, os.WNOHANG) is not None
+    finally:
+        if second:
+            second.close()
+        if pid_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+        assert (await stop_daemon(data_root=root, env={}, now=True))["stopped"]
+
+
+async def test_hung_daemon_with_active_run_is_kept_until_forced(root):
+    import signal
+
+    options = _fixture_daemon(root)
+    first = await ensure_daemon(**options)
+    pid = first.hello["pid"]
+    first.close()
+    make_run(root)
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        with pytest.raises(RpcError) as error:
+            await ensure_daemon(**options)
+        assert domain_code(error.value) == "DAEMON_HUNG"
+        assert error.value.data["pid"] == pid and error.value.data["active_runs"] == 1
+        result = await stop_daemon(
+            data_root=root, env={}, now=True, force=True, connect_timeout_ms=150
+        )
+        assert result["stopped"] and result["killed"]
+    finally:
+        if pid_alive(pid):
+            os.kill(pid, signal.SIGKILL)
