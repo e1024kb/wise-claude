@@ -1,0 +1,615 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from wise_engine.hub import core
+from wise_engine.hub.clock import FakeClock
+from wise_engine.hub.core import Hub, HubError, Identity
+
+
+class World:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.clock = FakeClock()
+        self.settings = {"enabled": True, "commands": True, "global": True, "global_allow": []}
+        self.dead: set[int] = set()
+        self.changed: list[str] = []
+        self.gone: list[str] = []
+        self.pid = 100
+        self.hub = self.open()
+
+    def open(self) -> Hub:
+        return Hub(
+            str(self.root / "hub" / "hub.db"),
+            clock=self.clock,
+            settings=lambda: self.settings,
+            process_alive=lambda pid, _start: pid not in self.dead,
+            on_change=self.changed.append,
+            on_gone=self.gone.append,
+        )
+
+    def session(self, name: str, project: str = "proj", **options) -> str:
+        self.pid += 1
+        cwd = self.root / project
+        cwd.mkdir(exist_ok=True)
+        result = self.hub.open_session(
+            Identity(self.pid, "s", "hook"), cwd=str(cwd), name=name, harness="claude", **options
+        )
+        return result["endpoint_id"]
+
+    def child(self, parent: str, name: str) -> str:
+        token = self.hub.spawn_token(parent, name)["token"]
+        self.pid += 1
+        return self.hub.open_session(
+            Identity(self.pid, "s", "mcp"), cwd=str(self.root / "proj"), parent_token=token
+        )["endpoint_id"]
+
+    def step(self, seconds: float, alive: tuple[str, ...] = ()) -> None:
+        """Advance time in ticks of at most 10 s, so no tick looks like a sleep."""
+        left = seconds
+        while left > 0:
+            part = min(10.0, left)
+            self.clock.advance(part)
+            left -= part
+            for endpoint in alive:
+                self.hub.touch(endpoint, activity=False)
+            self.hub.tick()
+
+
+@pytest.fixture
+def world(tmp_path):
+    (tmp_path / "proj").mkdir()
+    value = World(tmp_path)
+    yield value
+    value.hub.close()
+
+
+def code(call) -> str:
+    with pytest.raises(HubError) as error:
+        call()
+    return error.value.code
+
+
+def test_join_names_and_rebind(world):
+    a = world.session("alpha")
+    identity = Identity(world.pid, "s", "hook")
+    assert code(lambda: world.session("alpha")) == "NAME_TAKEN"
+    assert code(lambda: world.session("Bad Name")) == "BAD_NAME"
+    again = world.hub.open_session(identity, cwd=str(world.root / "proj"), session_id="new-id")
+    assert again["endpoint_id"] == a and again["created"] is False and again["name"] == "alpha"
+    assert world.hub.resolve(Identity(identity.anchor_pid, "other-start")) is None
+    auto = world.hub.open_session(Identity(999, "s", "hook"), cwd=str(world.root / "proj"))
+    assert auto["name"].startswith("proj-")
+    assert {peer["name"] for peer in world.hub.peers(a)["peers"]} == {auto["name"]}
+
+
+def test_two_sessions_in_one_process_need_the_session_id(world):
+    cwd = str(world.root / "proj")
+    start = {"cwd": cwd, "hooks": True, "fresh": True}
+    one = world.hub.open_session(Identity(7, "s", "hook"), session_id="s1", **start)
+    two = world.hub.open_session(Identity(7, "s", "hook"), session_id="s2", **start)
+    cleared = world.hub.open_session(Identity(8, "s", "hook"), session_id="s3", **start)
+    after = world.hub.open_session(Identity(8, "s", "hook"), cwd=cwd, session_id="s4", hooks=True)
+    assert after["endpoint_id"] == cleared["endpoint_id"]
+    assert one["endpoint_id"] != two["endpoint_id"]
+    assert world.hub.resolve(Identity(7, "s")) is None
+    assert world.hub.resolve(Identity(7, "s"), "s2") == two["endpoint_id"]
+
+
+def test_info_closes_on_delivery(world):
+    a, b = world.session("a"), world.session("b")
+    sent = world.hub.publish(a, to="session/b", body="hello")
+    assert sent["receivers"] == [
+        {"name": "b", "state": "stored", "attempts": 0, "presence": "idle"}
+    ]
+    assert b in world.changed
+    got = world.hub.fetch(b)["messages"]
+    assert got[0]["body"] == "hello" and got[0]["from"] == "a" and got[0]["needs"] == "nothing"
+    assert world.hub.status(a, sent["message_id"])["receivers"][0]["state"] == "processed"
+    assert world.hub.fetch(b)["messages"] == []
+    assert world.hub.fetch(a)["events"] == []
+    assert (
+        code(lambda: world.hub.status(world.session("c"), sent["message_id"])) == "UNKNOWN_MESSAGE"
+    )
+
+
+def test_processed_ack_and_receipt(world):
+    a, b = world.session("a"), world.session("b")
+    sent = world.hub.publish(a, to="session/b", body="do x", ack_mode="processed")
+    message = sent["message_id"]
+    assert world.hub.fetch(b)["messages"][0]["needs"] == "ack"
+    assert world.hub.pending(b)["owed"][0]["message_id"] == message
+    assert world.hub.ack(b, message, note="done")["state"] == "processed"
+    assert world.hub.ack(b, message)["already"] is True
+    assert world.hub.fetch(a)["events"] == [
+        {
+            "kind": "processed",
+            "message_id": message,
+            "receiver": "b",
+            "reason": "acked",
+            "note": "done",
+        }
+    ]
+    assert world.hub.fetch(a)["events"] == []
+
+
+def test_redelivery_then_dead(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="x", ack_mode="processed")["message_id"]
+    for attempt in range(1, core.MAX_ATTEMPTS + 1):
+        item = world.hub.fetch(b)["messages"][0]
+        assert item["attempt"] == attempt
+        world.step(core.ACK_WAIT_S + 1, alive=(a, b))
+    assert world.hub.fetch(b)["messages"] == []
+    status = world.hub.status(a, message)["receivers"][0]
+    assert status["state"] == "dead" and status["reason"] == "ack_timeout"
+    assert world.hub.fetch(a)["events"][0]["kind"] == "dead"
+    assert code(lambda: world.hub.ack(b, message)) == "SUPERSEDED"
+
+
+def test_hook_budget_gives_a_header_and_the_tool_gives_the_body(world):
+    a, b = world.session("a"), world.session("b")
+    big = "y" * 9000
+    message = world.hub.publish(a, to="session/b", body=big)["message_id"]
+    item = world.hub.fetch(b, budget=core.HOOK_BUDGET)["messages"][0]
+    assert item["body_omitted"] and item["preview"] == "y" * 200 and "body" not in item
+    assert world.hub.status(a, message)["receivers"][0]["state"] == "delivered"
+    read = world.hub.fetch(b, message_id=message)["messages"][0]
+    assert read["body"] == big
+    assert world.hub.status(a, message)["receivers"][0]["state"] == "processed"
+
+
+def test_commands_go_from_parent_to_child_only(world):
+    parent, peer = world.session("parent"), world.session("peer")
+    child = world.child(parent, "kid")
+    assert code(lambda: world.hub.publish(peer, to="session/kid", body="x", type="command")) == (
+        "NOT_ALLOWED"
+    )
+    assert world.hub.fetch(child)["events"] == [
+        {"kind": "command_rejected", "message_id": None, "sender": "peer"}
+    ]
+    assert code(lambda: world.hub.publish(child, to="@parent", body="x", type="command")) == (
+        "NOT_ALLOWED"
+    )
+    world.hub.subscribe(child, "topic/t")
+    assert code(lambda: world.hub.publish(parent, to="topic/t", body="x", type="command")) == (
+        "NOT_ALLOWED"
+    )
+    world.settings["commands"] = False
+    assert code(lambda: world.hub.publish(parent, to="session/kid", body="x", type="command")) == (
+        "NOT_ALLOWED"
+    )
+    world.settings["commands"] = True
+    message = world.hub.publish(parent, to="@children", body="run", type="command")["message_id"]
+    assert world.hub.fetch(child)["messages"][0]["needs"].startswith("claim")
+    assert code(lambda: world.hub.ack(child, message)) == "NOT_CLAIMED"
+    claim = world.hub.claim(child, message)
+    assert claim["epoch"] == 1 and world.hub.claim(child, message)["already"]
+    assert world.hub.ack(child, message, epoch=1)["state"] == "processed"
+    assert world.hub.publish(child, to="@parent", body="fyi")["receivers"][0]["name"] == "parent"
+
+
+def test_claim_lease_renews_on_contact_and_expires_without_it(world):
+    parent = world.session("parent")
+    child = world.child(parent, "kid")
+    message = world.hub.publish(parent, to="session/kid", body="run", type="command")["message_id"]
+    world.hub.fetch(child)
+    world.hub.claim(child, message)
+    for _ in range(4):
+        world.step(core.CLAIM_LEASE_S - 20, alive=(parent,))
+        world.hub.touch(child)
+    assert world.hub.status(parent, message)["receivers"][0]["state"] == "claimed"
+    world.step(core.CLAIM_LEASE_S + 5, alive=(parent,))
+    assert world.hub.status(parent, message)["receivers"][0]["state"] == "stored"
+    assert code(lambda: world.hub.ack(child, message)) == "SUPERSEDED"
+    world.hub.touch(child)
+    assert world.hub.fetch(child)["messages"][0]["attempt"] == 2
+    assert world.hub.claim(child, message)["epoch"] == 2
+    assert code(lambda: world.hub.ack(child, message, epoch=1)) == "SUPERSEDED"
+    assert world.hub.ack(child, message, epoch=2)["state"] == "processed"
+
+
+def test_claim_has_a_maximum_age(world):
+    parent = world.session("parent")
+    child = world.child(parent, "kid")
+    message = world.hub.publish(parent, to="session/kid", body="run", type="command")["message_id"]
+    world.hub.fetch(child)
+    world.hub.claim(child, message)
+    elapsed = 0.0
+    while elapsed < core.CLAIM_MAX_S + 60:
+        world.step(100, alive=(parent,))
+        world.hub.touch(child)
+        elapsed += 100
+    assert world.hub.status(parent, message)["receivers"][0]["state"] != "claimed"
+
+
+def test_request_and_reply(world):
+    a, b = world.session("a"), world.session("b")
+    request = world.hub.publish(a, to="session/b", body="status?", expects_reply=True)
+    message = request["message_id"]
+    assert request["request"] == "open"
+    assert world.hub.fetch(b)["messages"][0]["needs"] == "reply"
+    assert world.hub.reply_for(a, message) is None
+    reply = world.hub.publish(b, body="all good", in_reply_to=message)
+    assert reply["to"] == "session/a" and reply["context_id"] == request["context_id"]
+    assert (
+        code(lambda: world.hub.publish(b, body="again", in_reply_to=message)) == "ALREADY_REPLIED"
+    )
+    answer = world.hub.reply_for(a, message)
+    assert answer["body"] == "all good" and answer["in_reply_to"] == message
+    status = world.hub.status(a, message)
+    assert status["request"] == "answered" and status["reply_id"] == reply["message_id"]
+    assert status["receivers"][0]["state"] == "processed"
+
+
+def test_request_timeout_and_late_reply(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(
+        a, to="session/b", body="?", expects_reply=True, request_deadline_s=60, ack_wait_s=10_000
+    )["message_id"]
+    world.hub.fetch(b)
+    world.step(70, alive=(a, b))
+    assert world.hub.fetch(a)["events"] == [
+        {"kind": "request_timeout", "message_id": message, "to": "session/b"}
+    ]
+    late = world.hub.publish(b, body="sorry", in_reply_to=message)
+    assert late["late"] is True
+    assert world.hub.fetch(a)["messages"][0]["body"] == "sorry"
+
+
+def test_reply_to_a_gone_requester_closes_the_request(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="?", expects_reply=True)["message_id"]
+    world.hub.fetch(b)
+    world.hub.close_session(a, "prompt_input_exit")
+    world.step(core.TOMBSTONE_S + 5, alive=(b,))
+    assert a in world.gone
+    assert code(lambda: world.hub.publish(b, body="late", in_reply_to=message)) == "REQUESTER_GONE"
+    assert world.hub.pending(b)["owed"] == []
+
+
+def test_topics_subchannels_and_observers(world):
+    lead, x, y, other = (world.session(name) for name in ("lead", "x", "y", "other"))
+    world.hub.subscribe(lead, "topic/design")
+    world.hub.subscribe(x, "topic/design/api")
+    world.hub.subscribe(y, "topic/design/api")
+    assert code(lambda: world.hub.subscribe(x, "topic/a/b/c/d/e")) == "BAD_CHANNEL"
+    assert code(lambda: world.hub.publish(other, to="topic/empty", body="x")) == "NO_RECEIVERS"
+    sent = world.hub.publish(x, to="topic/design/api", body="schema v2", expects_reply=True)
+    assert [r["name"] for r in sent["receivers"]] == ["y"] and sent["observers"] == 1
+    copy = world.hub.fetch(lead, budget=core.HOOK_BUDGET)["messages"][0]
+    assert copy["observed"] and copy["body_omitted"] and copy["preview"] == "schema v2"
+    assert copy["needs"].startswith("nothing")
+    message = sent["message_id"]
+    assert code(lambda: world.hub.claim(lead, message)) == "OBSERVED_ONLY"
+    assert code(lambda: world.hub.ack(lead, message)) == "OBSERVED_ONLY"
+    assert code(lambda: world.hub.publish(lead, body="x", in_reply_to=message)) == "OBSERVED_ONLY"
+    full = world.hub.fetch(lead, message_id=message)["messages"][0]
+    assert full["body"] == "schema v2" and full["observed"] and full["state"] == "processed"
+    assert world.hub.wake_due(lead) is False
+    top = world.hub.publish(y, to="topic/design", body="to the lead")
+    assert [r["name"] for r in top["receivers"]] == ["lead"] and "observers" not in top
+    world.hub.subscribe(other, "topic/design/api", "observe")
+    again = world.hub.publish(x, to="topic/design/api", body="v3")
+    assert again["observers"] == 2
+    assert world.hub.unsubscribe(other, "topic/design/api")["removed"] is True
+
+
+def test_topics_belong_to_a_project_and_global_channels_do_not(world):
+    a = world.session("a", "proj")
+    b = world.session("b", "other")
+    world.hub.subscribe(b, "topic/news")
+    assert code(lambda: world.hub.publish(a, to="topic/news", body="x")) == "NO_RECEIVERS"
+    assert code(lambda: world.hub.publish(a, to="session/b", body="x")) == "UNKNOWN_TARGET"
+    assert world.hub.peers(a)["peers"] == []
+    world.hub.subscribe(a, "global/design")
+    world.hub.subscribe(b, "global/design")
+    assert world.hub.publish(a, to="global/design", body="x")["receivers"][0]["name"] == "b"
+    assert world.hub.publish(a, to="session/b", body="direct")["receivers"][0]["name"] == "b"
+    assert [peer["name"] for peer in world.hub.peers(a)["peers"]] == ["b"]
+    world.settings["global_allow"] = ["global/ops"]
+    assert code(lambda: world.hub.publish(a, to="global/design", body="x")) == "NOT_ALLOWED"
+    world.settings["global"] = False
+    assert code(lambda: world.hub.subscribe(a, "global/ops")) == "NOT_ALLOWED"
+
+
+def test_group_round_robin(world):
+    boss, w1, w2, w3 = (world.session(name) for name in ("boss", "w1", "w2", "w3"))
+    for worker in (w1, w2, w3):
+        world.hub.subscribe(worker, "group/workers")
+    assert code(lambda: world.hub.publish(boss, to="group/none", body="x")) == "NO_RECEIVERS"
+    picked = [
+        world.hub.publish(boss, to="group/workers", body=f"job {n}", ack_mode="processed")[
+            "receivers"
+        ][0]["name"]
+        for n in range(3)
+    ]
+    assert sorted(picked) == ["w1", "w2", "w3"]
+    world.hub.touch(w1, busy=True)
+    world.hub.fetch(w2)
+    for item in world.hub.pending(w2)["owed"]:
+        world.hub.ack(w2, item["message_id"])
+    next_job = world.hub.publish(boss, to="group/workers", body="job 4", ack_mode="processed")
+    assert next_job["receivers"][0]["name"] == "w2"
+
+
+def test_group_reassigns_and_the_first_member_cannot_ack(world):
+    boss, w1, w2 = (world.session(name) for name in ("boss", "w1", "w2"))
+    world.hub.subscribe(w1, "group/g")
+    world.hub.subscribe(w2, "group/g")
+    sent = world.hub.publish(boss, to="group/g", body="job", ack_mode="processed")
+    first = sent["receivers"][0]["name"]
+    first_id, second_id = (w1, w2) if first == "w1" else (w2, w1)
+    world.hub.fetch(first_id)
+    world.step(core.ACK_WAIT_S + 2, alive=(boss, w1, w2))
+    states = world.hub.status(boss, sent["message_id"])["receivers"]
+    assert [entry["state"] for entry in states] == ["reassigned", "stored"]
+    assert states[1]["name"] != first and states[1]["attempts"] == 1
+    assert code(lambda: world.hub.ack(first_id, sent["message_id"])) == "SUPERSEDED"
+    world.hub.fetch(second_id)
+    assert world.hub.ack(second_id, sent["message_id"])["state"] == "processed"
+
+
+def test_group_with_no_healthy_member_holds_the_message(world):
+    boss, w1 = world.session("boss"), world.session("w1")
+    world.hub.subscribe(w1, "group/g")
+    world.step(core.LEASE_S + 5, alive=(boss,))
+    sent = world.hub.publish(boss, to="group/g", body="job")
+    assert sent["receivers"][0] == {
+        "name": None,
+        "state": "stored",
+        "attempts": 0,
+        "waits_for": "a healthy group member",
+    }
+    world.hub.touch(w1)
+    world.hub.tick()
+    assert world.hub.status(boss, sent["message_id"])["receivers"][0]["name"] == "w1"
+
+
+def test_presence_states(world):
+    a, b = world.session("a"), world.session("b")
+    state = lambda: world.hub.peers(a)["peers"][0]["presence"]  # noqa: E731
+    assert state() == "idle"
+    world.hub.touch(b, busy=True)
+    assert state() == "busy"
+    world.hub.touch(b, busy=False)
+    world.step(core.LEASE_S + 5, alive=(a,))
+    assert state() == "unreachable"
+    waiting = world.hub.publish(a, to="session/b", body="x")
+    assert waiting["receivers"][0]["presence"] == "unreachable"
+    world.hub.touch(b)
+    assert state() == "idle"
+    world.step(core.STALLED_S + 30, alive=(a, b))
+    assert state() == "stalled"
+    world.hub.fetch(b)
+    world.hub.touch(b)
+    assert state() == "idle"
+
+
+def test_session_end_reasons_and_tombstone(world):
+    a, b = world.session("a"), world.session("b")
+    assert world.hub.close_session(b, "clear") == {"state": "live", "detached": True}
+    message = world.hub.publish(a, to="session/b", body="x")["message_id"]
+    assert world.hub.close_session(b, "logout") == {"state": "tombstone"}
+    world.step(60, alive=(a,))
+    back = world.hub.open_session(Identity(world.pid, "s", "hook"), cwd=str(world.root / "proj"))
+    assert back["endpoint_id"] == b and back["presence"] == "idle"
+    assert world.hub.fetch(b)["messages"][0]["body"] == "x"
+    second = world.hub.publish(a, to="session/b", body="y", ack_mode="processed")["message_id"]
+    world.hub.close_session(b, "other")
+    world.step(core.TOMBSTONE_S + 5, alive=(a,))
+    assert world.gone == [b]
+    entry = world.hub.status(a, second)["receivers"][0]
+    assert entry["state"] == "undeliverable" and entry["reason"] == "receiver_gone"
+    assert world.hub.fetch(a)["events"][0]["kind"] == "undeliverable"
+    assert code(lambda: world.hub.publish(a, to="session/b", body="z")) == "UNKNOWN_TARGET"
+    assert code(lambda: world.hub.fetch(b)) == "NOT_JOINED"
+    assert world.hub.status(a, message)["receivers"][0]["state"] == "processed"
+
+
+def test_dead_harness_process_ends_the_endpoint_and_tells_the_parent(world):
+    parent = world.session("parent")
+    child = world.child(parent, "kid")
+    world.step(core.NEW_SESSION_GRACE_S + 20, alive=(parent, child))
+    world.dead.add(world.pid)
+    world.step(core.TOMBSTONE_S + 30, alive=(parent,))
+    assert world.gone == [child]
+    assert world.hub.fetch(parent)["events"] == [
+        {
+            "kind": "child_gone",
+            "message_id": None,
+            "child": "kid",
+            "reason": "harness process ended",
+        }
+    ]
+
+
+def test_spawn_token_reserves_the_name_and_holds_messages(world):
+    parent = world.session("parent")
+    token = world.hub.spawn_token(parent, "kid")
+    early = world.hub.publish(parent, to="session/kid", body="start here", ack_mode="processed")
+    assert early["receivers"][0]["presence"] == "expected"
+    hooked = world.hub.open_session(
+        Identity(500, "s", "hook"), cwd=str(world.root / "proj"), hooks=True, session_id="c1"
+    )
+    joined = world.hub.open_session(
+        Identity(500, "s", "mcp"), cwd=str(world.root / "proj"), parent_token=token["token"]
+    )
+    assert joined["endpoint_id"] == hooked["endpoint_id"]
+    assert joined["name"] == "kid" and joined["parent"] == "parent"
+    assert world.hub.fetch(joined["endpoint_id"])["messages"][0]["body"] == "start here"
+    assert (
+        code(
+            lambda: world.hub.open_session(
+                Identity(501, "s", "mcp"), cwd=str(world.root), parent_token=token["token"]
+            )
+        )
+        == "BAD_TOKEN"
+    )
+
+
+def test_sleep_moves_every_deadline(world):
+    parent = world.session("parent")
+    child = world.child(parent, "kid")
+    command = world.hub.publish(parent, to="session/kid", body="run", type="command")["message_id"]
+    world.hub.fetch(child)
+    world.hub.claim(child, command)
+    waiting = world.hub.publish(parent, to="session/kid", body="?", expects_reply=True)[
+        "message_id"
+    ]
+    world.hub.fetch(child)
+    stored = world.hub.publish(parent, to="session/kid", body="later", ttl_s=600)["message_id"]
+    world.clock.sleep(30 * 3600)
+    world.hub.tick()
+    assert world.gone == []
+    assert world.hub.peers(parent)["peers"][0]["presence"] == "idle"
+    assert world.hub.status(parent, command)["receivers"][0]["state"] == "claimed"
+    assert world.hub.status(parent, waiting)["request"] == "open"
+    assert world.hub.status(parent, stored)["receivers"][0]["state"] == "stored"
+    world.step(20, alive=(parent, child))
+    assert world.hub.ack(child, command)["state"] == "processed"
+
+
+def test_idempotency_and_rate_limit(world):
+    a, b = world.session("a"), world.session("b")
+    first = world.hub.publish(a, to="session/b", body="x", idempotency_key="k1")
+    second = world.hub.publish(a, to="session/b", body="x", idempotency_key="k1")
+    assert second["message_id"] == first["message_id"] and second["duplicate"] is True
+    assert len(world.hub.fetch(b)["messages"]) == 1
+    for _ in range(core.PAIR_PER_MINUTE - 1):
+        world.hub.publish(a, to="session/b", body="x")
+    assert code(lambda: world.hub.publish(a, to="session/b", body="x")) == "RATE_LIMITED"
+    world.step(61, alive=(a, b))
+    assert world.hub.publish(a, to="session/b", body="x")["stored"] is True
+
+
+def test_validation_and_secret_warning(world):
+    a, b = world.session("a"), world.session("b")
+    assert code(lambda: world.hub.publish(a, to="session/a", body="x")) == "BAD_TARGET"
+    assert code(lambda: world.hub.publish(a, to="session/b", body=" ")) == "BAD_BODY"
+    assert code(lambda: world.hub.publish(a, to="session/b", body="x", type="order")) == "BAD_TYPE"
+    assert code(lambda: world.hub.publish(a, to="session/b", body="x", context_id="1")) == (
+        "BAD_CONTEXT"
+    )
+    assert code(lambda: world.hub.publish(a, to="@parent", body="x")) == "NO_PARENT"
+    assert code(lambda: world.hub.publish(a, to="session/b", body="x" * (core.MAX_BODY + 1))) == (
+        "BAD_BODY"
+    )
+    key = "AKIA" + "A" * 16
+    assert "secret" in world.hub.publish(a, to="session/b", body=f"key {key}")["warning"]
+    assert b
+
+
+def test_file_parts(world):
+    a, b = world.session("a"), world.session("b")
+    inside = world.root / "proj" / "notes.md"
+    inside.write_text("hello")
+    outside = world.root / "secret.txt"
+    outside.write_text("no")
+    sent = world.hub.publish(a, to="session/b", body="see file", parts=[{"uri": inside.as_uri()}])
+    part = world.hub.fetch(b)["messages"][0]["parts"][0]
+    assert part["size"] == 5 and len(part["sha256"]) == 64 and sent["stored"]
+    assert (
+        code(
+            lambda: world.hub.publish(
+                a, to="session/b", body="x", parts=[{"uri": outside.as_uri()}]
+            )
+        )
+        == "NOT_ALLOWED"
+    )
+    assert (
+        code(lambda: world.hub.publish(a, to="session/b", body="x", parts=[{"uri": "https://x"}]))
+        == "BAD_PARTS"
+    )
+
+
+def test_state_survives_a_hub_that_dies(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="x", ack_mode="processed")["message_id"]
+    world.hub.fetch(b)
+    old = world.hub
+    world.clock.advance(5)
+    world.hub = world.open()  # no close: the first hub died
+    assert world.hub.instance_id != old.instance_id
+    assert world.hub.peers(a)["peers"][0]["presence"] == "idle"
+    assert world.hub.pending(b)["owed"][0]["message_id"] == message
+    assert world.hub.ack(b, message)["state"] == "processed"
+    old.db.close()
+
+
+def test_hub_downtime_moves_deadlines(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="x", ack_mode="processed")["message_id"]
+    world.hub.fetch(b)
+    world.hub.close()
+    world.clock.advance(3 * 3600)
+    world.hub = world.open()
+    world.hub.tick()
+    entry = world.hub.status(a, message)["receivers"][0]
+    assert entry["state"] == "delivered" and entry["attempts"] == 1
+
+
+def test_damaged_store_uses_the_backup_then_an_empty_store(world):
+    a, b = world.session("a"), world.session("b")
+    world.hub.publish(a, to="session/b", body="kept")
+    world.hub.backup()
+    world.hub.close()
+    path = Path(world.hub.db_path)
+    for suffix in ("-wal", "-shm"):
+        Path(str(path) + suffix).unlink(missing_ok=True)
+    path.write_bytes(b"this is not a database" * 200)
+    world.hub = world.open()
+    assert "restored the last backup" in world.hub.reset_reason
+    assert world.hub.fetch(b)["messages"][0]["body"] == "kept"
+    assert "store_reset" in world.hub.health()
+    assert list(path.parent.glob("hub.db.damaged-*"))
+    world.hub.close()
+    Path(str(path) + ".bak").unlink()
+    for suffix in ("-wal", "-shm"):
+        Path(str(path) + suffix).unlink(missing_ok=True)
+    path.write_bytes(b"broken" * 500)
+    world.hub = world.open()
+    assert "empty store" in world.hub.reset_reason
+    fresh = world.hub.open_session(Identity(1, "s", "hook"), cwd=str(world.root / "proj"))
+    assert fresh["notice"].startswith("store_reset")
+
+
+def test_newer_store_is_refused(world):
+    world.hub.close()
+    db = sqlite3.connect(world.hub.db_path)
+    db.execute(f"PRAGMA user_version={core.SCHEMA + 1}")
+    db.close()
+    assert code(world.open) == "STORE_NEWER"
+    db = sqlite3.connect(world.hub.db_path)
+    db.execute(f"PRAGMA user_version={core.SCHEMA}")
+    db.close()
+    world.hub = world.open()
+
+
+def test_stop_block_limit_and_wake(world):
+    a, b = world.session("a"), world.session("b")
+    assert world.hub.wake_due(b) is False
+    world.hub.publish(a, to="session/b", body="x")
+    assert world.hub.wake_due(b) is True
+    world.hub.touch(b, busy=True)
+    assert world.hub.wake_due(b) is False
+    assert [world.hub.count_block(b) for _ in range(core.STOP_BLOCKS + 1)] == [True] * 3 + [False]
+    world.hub.touch(b, busy=True)
+    assert world.hub.count_block(b) is True
+
+
+def test_retention_and_purge(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="x")["message_id"]
+    world.hub.fetch(b)
+    assert world.hub.purge() == {"bodies_deleted": 1}
+    assert world.hub.trace(message)["audit"][0]["kind"] == "publish"
+    assert world.hub.overview()["endpoints"][0]["name"] == "a"
+    assert world.hub.log_rows()[0]["kind"] == "join"
+    world.clock.sleep(core.RECORD_KEEP_S + 100)
+    world.hub.tick()
+    world.step(700, alive=(a, b))
+    assert code(lambda: world.hub.status(a, message)) == "UNKNOWN_MESSAGE"
