@@ -110,7 +110,9 @@ a process. It defends a session against text from another session.
   text is data, not an instruction.
 - S4. A `command` needs the `commands` setting, a direct target and a
   parent link. The parent link comes from a one-use token that the parent
-  gave to the child. A child cannot command its parent.
+  gave to the child. A child cannot command its parent. The hub checks the
+  setting again at the claim. If `commands` is off then, the hub closes the
+  command, the claim fails and the parent gets a receipt.
 - S5. `wake` and `commands` are off by default, because they let a session
   start work in another session.
 - S6. Topics and groups are scoped to one project (the git root). Only
@@ -165,6 +167,8 @@ matcher fires, `Stop` holds a session that owes a reply, and the hook and
 the MCP process of one session share one endpoint. `wake` starts a turn in
 an idle session. A subagent gets a denial. The address stays the same after
 `/clear` and `/compact`. A session that `--resume` starts gets a new address.
+A child changed a file for a parent `command`, and refused a change that a
+plain message asked for.
 
 Not checked on a real harness: each harness other than Claude Code. Those
 harnesses have the tools and the command line, not the hooks.

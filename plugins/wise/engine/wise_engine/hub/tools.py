@@ -30,7 +30,10 @@ def _tool(
 
 _SEND = {
     "to": {"type": "string", "description": _ADDRESS},
-    "body": {"type": "string", "description": "The message text. Do not send secrets."},
+    "body": {
+        "type": "string",
+        "description": "The message text. Do not send secrets or personal data.",
+    },
     "type": {
         "type": "string",
         "enum": ["info", "context", "command"],
@@ -157,7 +160,7 @@ COMM_TOOLS: list[dict[str, Any]] = [
     _tool(
         "wise_comm_claim",
         "Claim a command before you do its work. One session holds the claim. If the result is "
-        "an error (SUPERSEDED, CLOSED), do not do the work. The claim lasts while you stay "
+        "an error (SUPERSEDED, CLOSED, NOT_ALLOWED), do not do the work. The claim lasts while you stay "
         "active, 4 hours at most.",
         {"message_id": _MESSAGE_ID},
         ["message_id"],

@@ -1507,6 +1507,14 @@ class Hub:
                     "SUPERSEDED" if delivery["state"] == "reassigned" else "CLOSED",
                     f"this delivery is {delivery['state']}; do not do the work",
                 )
+            if message["type"] == "command" and not self._settings().get("commands", False):
+                # The user turned commands off after the parent sent this one.
+                self._close_delivery(delivery, "dead", "commands_off", None)
+                self._keep()
+                raise HubError(
+                    "NOT_ALLOWED",
+                    "commands are off now; the hub closed this command; do not do the work",
+                )
             db.execute(
                 "UPDATE deliveries SET state='claimed', claim_epoch=claim_epoch+1, "
                 "claim_started=?, claim_expires=?, ack_deadline=NULL, "
