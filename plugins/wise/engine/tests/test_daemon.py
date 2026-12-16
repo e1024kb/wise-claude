@@ -507,3 +507,230 @@ async def test_stale_socket_file_replaced(root):
     finally:
         client.close()
         await daemon.close()
+
+
+LOCK_RACER = (
+    "import sys,time\n"
+    "sys.path.insert(0,sys.argv[1])\n"
+    "from wise_engine.daemon import DaemonError,acquire_lock\n"
+    "while time.time()<float(sys.argv[3]):pass\n"
+    "try:\n"
+    " acquire_lock(sys.argv[2]);print('got',flush=True);sys.stdin.read()\n"
+    "except DaemonError as error:print(error.code,flush=True)\n"
+)
+
+
+async def test_stale_lock_has_one_winner_across_processes(root):
+    from wise_engine.paths import ENGINE_ROOT
+
+    lock = Path(root) / "engined.lock"
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    lock.write_text(f"{dead.pid}\n")
+    start = str(__import__("time").time() + 0.5)
+    racers = [
+        subprocess.Popen(
+            [sys.executable, "-c", LOCK_RACER, str(ENGINE_ROOT), str(lock), start],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(8)
+    ]
+    # The winner keeps the lock until each racer has printed its result.
+    results = [racer.stdout.readline().strip() for racer in racers]
+    for racer in racers:
+        racer.communicate(timeout=20)
+    assert results.count("got") == 1
+    assert results.count("ALREADY_RUNNING") == 7
+
+
+async def test_lock_ignores_reused_pid_and_respects_legacy_holder(root):
+    lock = root + "/lock"
+    # A live pid with the flock mark and no flock: the holder died and the pid was reused.
+    Path(lock).write_text(f"{os.getppid()}\nflock\n")
+    acquire_lock(lock)
+    assert read_lock(lock) == os.getpid()
+    with pytest.raises(DaemonError) as held:
+        acquire_lock(lock)
+    assert held.value.code == "ALREADY_RUNNING" and held.value.pid == os.getpid()
+    release_lock(lock)
+    assert not Path(lock).exists()
+    # A daemon from a build before the flock rule wrote the pid only.
+    Path(lock).write_text(f"{os.getppid()}\n")
+    with pytest.raises(DaemonError) as legacy:
+        acquire_lock(lock)
+    assert legacy.value.pid == os.getppid()
+
+
+def _fixture_daemon(root):
+    from wise_engine.paths import ENGINE_ROOT
+
+    entry = Path(root) / "daemon_fixture.py"
+    entry.write_text(
+        "import sys,asyncio,signal\n"
+        f"sys.path.insert(0,{str(ENGINE_ROOT)!r})\n"
+        "from wise_engine.daemon import start_daemon,parse_daemon_args,path_opts_from\n"
+        "async def main():\n"
+        " options=path_opts_from(parse_daemon_args(['serve',*sys.argv[2:]]),{})\n"
+        " daemon=await start_daemon(**options,version=sys.argv[1])\n"
+        " loop=asyncio.get_running_loop()\n"
+        " loop.add_signal_handler(signal.SIGTERM,lambda:asyncio.create_task(daemon.close('signal')))\n"
+        " await daemon.closed\n"
+        "asyncio.run(main())\n"
+    )
+    return {
+        "data_root": root,
+        "env": {},
+        "entry": [str(entry), "one"],
+        "version": "one",
+        "idle_ms": 5000,
+        "connect_timeout_ms": 150,
+    }
+
+
+async def test_hung_daemon_is_replaced(root):
+    import signal
+
+    options = _fixture_daemon(root)
+    first = await ensure_daemon(**options)
+    pid = first.hello["pid"]
+    first.close()
+    from wise_engine import client as client_module
+
+    old = next(process for process in client_module._SPAWNED if process.pid == pid)
+    os.kill(pid, signal.SIGSTOP)
+    second = None
+    try:
+        second = await ensure_daemon(**options)
+        assert second.hello["pid"] != pid
+        # The old process ended: the replacement did not start beside a live daemon.
+        assert await asyncio.to_thread(old.wait, 5) is not None
+    finally:
+        if second:
+            second.close()
+        if pid_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+        assert (await stop_daemon(data_root=root, env={}, now=True))["stopped"]
+
+
+async def test_hung_daemon_with_active_run_is_kept_until_forced(root):
+    import signal
+
+    options = _fixture_daemon(root)
+    first = await ensure_daemon(**options)
+    pid = first.hello["pid"]
+    first.close()
+    make_run(root)
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        with pytest.raises(RpcError) as error:
+            await ensure_daemon(**options)
+        assert domain_code(error.value) == "DAEMON_HUNG"
+        assert error.value.data["pid"] == pid and error.value.data["active_runs"] == 1
+        result = await stop_daemon(
+            data_root=root, env={}, now=True, force=True, connect_timeout_ms=150
+        )
+        assert result["stopped"] and result["killed"]
+    finally:
+        if pid_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_stop_process_sends_no_signal_when_the_identity_is_unknown(monkeypatch):
+    from wise_engine import procinfo
+
+    sent: list[int] = []
+    monkeypatch.setattr(procinfo, "alive", lambda pid: True)
+    monkeypatch.setattr(procinfo, "proc_info", lambda pid: None)
+    monkeypatch.setattr(procinfo.os, "kill", lambda pid, sig: sent.append(sig))
+    assert procinfo.stop_process(4242, "start", grace_s=0.05) is False
+    assert sent == []
+
+
+async def test_a_daemon_that_does_not_stop_is_an_error_and_keeps_its_socket(root, monkeypatch):
+    from wise_engine import client as client_module
+    from wise_engine import procinfo
+    from wise_engine.rpc import RpcError, domain_code
+
+    socket = Path(root) / "engined.sock"
+    socket.write_text("the socket of a live daemon")
+    monkeypatch.setattr(procinfo, "stop_process", lambda pid, start=None, grace_s=2.0: False)
+    info = procinfo.proc_info(os.getpid())
+    with pytest.raises(RpcError) as error:
+        await client_module.kill_daemon(daemon_paths(data_root=root, env={}), info, "wise-x")
+    assert domain_code(error.value) == "DAEMON_HUNG"
+    assert socket.exists()
+
+
+async def test_lock_is_taken_again_when_the_old_holder_unlinks_the_file(root, monkeypatch):
+    import fcntl
+
+    lock = root + "/lock"
+    real, calls = fcntl.flock, []
+
+    def flock(fd, operation):
+        if not calls:
+            # The old holder exits between the open and the flock. A new file takes the name.
+            os.unlink(lock)
+            Path(lock).write_text("")
+        calls.append(fd)
+        return real(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    acquire_lock(lock)
+    try:
+        assert len(calls) == 2 and read_lock(lock) == os.getpid()
+        with open(lock) as current, pytest.raises(BlockingIOError):
+            real(current, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        release_lock(lock)
+
+
+@pytest.mark.parametrize("first", ["hello", "connect"])
+@pytest.mark.parametrize("second", ["disconnected", "version"])
+async def test_daemon_that_changes_during_the_hung_check(root, monkeypatch, first, second):
+    from wise_engine import client as module
+    from wise_engine.protocol import RPC_CLIENT_DISCONNECTED, RPC_CLIENT_TIMEOUT
+    from wise_engine.rpc import RpcError, domain_error
+
+    steps = [
+        RpcError(RPC_CLIENT_TIMEOUT, "no hello")
+        if first == "hello"
+        else ConnectError("CONNECT_TIMEOUT", "no accept"),
+        RpcError(RPC_CLIENT_DISCONNECTED, "closed")
+        if second == "disconnected"
+        else domain_error("DAEMON_VERSION_MISMATCH", "older build", {}),
+        "client",
+    ]
+
+    async def connect_step(**_options):
+        step = steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    monkeypatch.setattr(module, "connect", connect_step)
+    monkeypatch.setattr(module, "spawn_daemon", lambda **_options: pytest.fail("not needed"))
+    assert await ensure_daemon(data_root=root, env={}, version="x") == "client"
+    assert steps == []
+
+
+async def test_a_daemon_that_started_after_the_timeout_is_not_stopped(root, monkeypatch):
+    from wise_engine import client as module
+    from wise_engine import procinfo
+    from wise_engine.protocol import RPC_CLIENT_TIMEOUT
+    from wise_engine.rpc import RpcError
+
+    async def listens_now(*_args, **_options):
+        return procinfo.ProcInfo(4242, 1, "new", "python")
+
+    async def kill(*_args):
+        pytest.fail("the daemon that listens now did not hang")
+
+    monkeypatch.setattr(module, "daemon_process", listens_now)
+    monkeypatch.setattr(module, "kill_daemon", kill)
+    error = RpcError(RPC_CLIENT_TIMEOUT, "no hello")
+    error.process = (4242, "old")
+    options = {"data_root": root, "env": {}, "hung_attempts": 1}
+    assert await module.replace_hung_daemon(error, **options) is None

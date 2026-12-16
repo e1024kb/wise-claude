@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from importlib.resources import files
@@ -29,6 +30,10 @@ from mcp.types import (
 
 from .client import Client, ConnectError, connect, ensure_daemon
 from .host_watch import HostWatch
+from .hub.link import CALL_HEADROOM_MS as COMM_HEADROOM_MS
+from .hub.link import HubLink
+from .hub.render import frame
+from .hub.tools import COMM_TOOL_NAMES, COMM_TOOLS
 from .protocol import RPC_CLIENT_DISCONNECTED
 from .version import plugin_version, source_build_id
 from .rpc import RpcError as RpcError
@@ -518,6 +523,81 @@ async def _child_call(
         params["ask_id"] = result["ask_id"]
 
 
+COMM_OFF = (
+    "Wise messaging is off. The user turns it on with `wise-engine comm on` "
+    "(or the /wise-communicator skill)."
+)
+COMM_UNHEALTHY_HINT = (
+    "The communicator restores itself with endless retries. Call wise_comm_health, wait a few "
+    "seconds and try again. Send a failed publish again with the same idempotency_key. "
+    "If it stays down, tell the user."
+)
+
+
+async def _comm_health(comm: HubLink) -> CallToolResult:
+    link = {"enabled": comm.enabled(), "failures": comm.failures, "last_error": comm.last_error}
+    if not link["enabled"]:
+        return ok_result({"healthy": False, "link": link, "advice": [COMM_OFF]})
+    try:
+        result = await comm.call("health", {}, timeout_ms=5000)
+    except (DaemonUnavailableError, RpcError) as error:
+        return ok_result(
+            {
+                "healthy": False,
+                "link": link,
+                "error": str(error),
+                "advice": [
+                    "The hub does not answer. The communicator starts it again by itself.",
+                    "Call wise_comm_health again in a few seconds.",
+                    "If it stays down, tell the user to run `wise-engine hub status` and to "
+                    "read the hubd.log file in the Wise data directory.",
+                ],
+            }
+        )
+    return ok_result({"healthy": "self" in result, **result, "link": link})
+
+
+async def _comm_call(name: str, args: dict[str, Any], comm: HubLink) -> CallToolResult:
+    method = name.removeprefix("wise_comm_")
+    if method == "health":
+        return await _comm_health(comm)
+    if not comm.enabled():
+        return error_result("PAUSED", COMM_OFF)
+    timeout_ms: float | None = None
+    if method == "subscribe" and args.get("mode") == "off":
+        method = "unsubscribe"
+        args.pop("mode")
+    elif method == "invite":
+        method = "spawn_token"
+    elif method in ("request", "read"):
+        timeout_ms = float(args.get("wait_s", 0)) * 1000 + COMM_HEADROOM_MS
+        if method == "request" and args.get("message_id"):
+            method = "await_reply"
+        elif method == "request" and not (args.get("to") and args.get("body")):
+            return error_result(
+                "BAD_TARGET", "wise_comm_request needs `to` and `body`, or `message_id`"
+            )
+    key = {}
+    if method in ("publish", "request", "reply"):
+        # The caller gets the key with a failure, so that it can send the same message again.
+        key = {"idempotency_key": args.get("idempotency_key") or f"mcp-{uuid.uuid4()}"}
+        args = {**args, **key}
+    try:
+        return ok_result(frame(await comm.call(method, args, timeout_ms=timeout_ms)))
+    except DaemonUnavailableError as error:
+        return error_result("COMMUNICATOR_UNHEALTHY", str(error), hint=COMM_UNHEALTHY_HINT, **key)
+    except RpcError as error:
+        if error.code == -32000:
+            return to_error_result(error)
+        return error_result(
+            "COMMUNICATOR_UNHEALTHY",
+            str(error),
+            rpc_code=error.code,
+            hint=COMM_UNHEALTHY_HINT,
+            **key,
+        )
+
+
 def _create_server(
     kind: Literal["parent", "child"],
     call: DaemonCall,
@@ -528,18 +608,23 @@ def _create_server(
     token: str = "",
     ask_timeout_ms: int = WAIT_DEFAULT_MS,
     stale: StaleCheck | None = None,
+    comm: HubLink | None = None,
 ) -> Server[Any]:
-    definitions = tool_definitions(kind)
+    definitions = tool_definitions(kind) + (COMM_TOOLS if comm is not None else [])
     schemas = {tool["name"]: tool["inputSchema"] for tool in definitions}
     validators = {name: Draft7Validator(schema) for name, schema in schemas.items()}
 
     @asynccontextmanager
     async def lifespan(_: Server[Any]) -> AsyncIterator[None]:
+        if comm is not None:
+            comm.start()
         try:
             yield None
         finally:
-            if close is not None:
-                with anyio.CancelScope(shield=True):
+            with anyio.CancelScope(shield=True):
+                if comm is not None:
+                    await comm.close()
+                if close is not None:
                     await close()
 
     async def list_tools(
@@ -570,6 +655,8 @@ def _create_server(
                 is_error=True,
             )
         try:
+            if comm is not None and params.name in COMM_TOOL_NAMES:
+                return await _comm_call(params.name, args, comm)
             if kind == "parent":
                 return await _parent_call(params.name, args, ctx, call, refresh, stale)
             return await _child_call(params.name, args, call, token, ask_timeout_ms)
@@ -595,6 +682,7 @@ def create_mcp_server(
     auto_start: bool = True,
     current_version: Callable[[], str] | None = None,
     stale: StaleCheck | None = None,
+    comm: HubLink | None = None,
 ) -> Server[Any]:
     if call is None:
         link = DaemonLink(daemon=daemon, auto_start=auto_start, current_version=current_version)
@@ -606,6 +694,7 @@ def create_mcp_server(
         refresh=refresh,
         close=close,
         stale=stale,
+        comm=comm,
     )
 
 
@@ -708,7 +797,8 @@ async def _cancellable_stdin() -> AsyncIterator[anyio.AsyncFile[str]]:
 
 MCP_USAGE = """wise-engine mcp [options]
 
-  Serve the eight wise_* tools over stdio MCP; connects to (and starts) wise-engined.
+  Serve the wise_* workflow tools and the wise_comm_* communicator tools over stdio MCP.
+  Connects to (and starts) wise-engined, and wise-hubd while messaging is on.
 
 Options: --data-root <dir> --socket <path> --lock <path> --log <path> --idle-ms <n> --no-start
 """
@@ -736,6 +826,7 @@ async def mcp_command(argv: list[str], io: Any) -> int:
                 daemon=options,
                 auto_start=args["flags"].get("no-start") is not True,
                 stale=lambda: stale_installation(env),
+                comm=HubLink({key: options[key] for key in ("env", "data_root") if key in options}),
             )
         )
         return 0

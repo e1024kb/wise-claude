@@ -172,6 +172,9 @@ def test_captured_cli_help_unknown_and_missing_preflight():
             "  host-rollback <transaction>  restore setup files if they have not changed\n",
             "  definition-roots             canonical user and bundled definition directories\n",
             "  list-agents                  bundled role roster for workflow authors\n",
+            "  hub serve|start|stop|status  message hub wise-hubd (Wise messaging between sessions)\n",
+            "  comm <command>               Wise messaging: on|off|set|status|log|trace|purge|health and\n"
+            "                               the communicator calls; see `comm help`\n",
         )
         out = out.replace(
             "exit 1 when a checked provider is missing or logged out",

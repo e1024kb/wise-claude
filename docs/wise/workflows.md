@@ -60,6 +60,7 @@ steps remain engine-owned and retain their existing preflight/recovery contract.
 | Daemon socket | `$XDG_RUNTIME_DIR/wise/engined.sock`, else `<data root>/engined.sock` |
 | Daemon lock and log | `<data root>/engined.lock`, `<data root>/engined.log` (rotated at 10 MB to `.1`) |
 | Engine config | `$XDG_CONFIG_HOME/wise/engine.json`, else `~/.config/wise/engine.json` |
+| Message hub | `<data root>/hub/` (`hub.db`, `settings.json`, `enabled`), socket `$XDG_RUNTIME_DIR/wise/hubd.sock`, else `<data root>/hubd.sock`, plus `hubd.lock` and `hubd.log`. See [Wise messaging](messaging.md). |
 | Session profile | `<data root>/profile/<session-id>` (one word, written by `/wise-profile`; read by skills, never by workflows) |
 
 Layouts per root: folder form `<name>/workflow.yaml` (preferred, may

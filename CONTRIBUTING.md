@@ -310,10 +310,10 @@ functionality.
 The default remains **no hooks** — a plugin behind explicit slash commands
 should not also run implicit per-session code. Adding a hook is a deliberate
 decision that must be argued in the PR, not slipped in. This section IS the
-"discussion" the §2 bullet requires; it records the two sanctioned hooks and
+"discussion" the §2 bullet requires; it records the three sanctioned hooks and
 the bar any future one must clear.
 
-`wise` ships two hooks:
+`wise` ships three hooks:
 
 - **SessionEnd → `hooks/session-end-ingest.sh`.** On session end it reads the
   `transcript_path` from the hook's stdin payload and hands that single file to
@@ -355,6 +355,35 @@ The style hook meets the same bar, adjusted for a start hook:
   session start.
 - **No matcher.** It fires on every start source (startup, resume, clear,
   compact, fork), so the rule survives `/clear` and compaction.
+
+- **SessionStart, UserPromptSubmit, PostToolBatch, Stop, StopFailure,
+  SessionEnd, SubagentStart, PreToolUse → `hooks/comm.sh`.** This is the push
+  path of [Wise messaging](docs/wise/messaging.md): it puts the messages that
+  other sessions sent into a session's context, and holds a session at its
+  stop while it owes a reply. A push needs a hook, because no MCP server can
+  add text to a session that did not call a tool. The feature is **off by
+  default**, and the hook is built so that an install that never uses it pays
+  almost nothing.
+
+The messaging hook meets the bar this way:
+
+- **Off by default, one file test.** While `<data root>/hub/enabled` is
+  absent, the script drains stdin and exits in bash. No Python, no socket.
+  The user turns messaging on with `/wise-communicator on`.
+- **No LLM, no network.** It talks to a unix socket on the same machine.
+- **No dependency bootstrap.** `hub/hookcli.py` is Python-stdlib-only and
+  runs with `python3 -I -S`. It never imports the engine.
+- **Bounded work.** It never starts the hub. It connects in at most 150 ms
+  and waits at most 0.3 s for a call (1 s at `Stop`, 2.5 s at
+  `SessionStart`), then at most 0.3 s to confirm the result. After a failed connect it skips the next 30 seconds.
+- **Never fails the session.** It always exits 0 with no output on an error.
+  Two outputs are deliberate: the `Stop` block while a reply is owed (at
+  most 3 times in a row until the next prompt or tool use), and exit 2 of the `asyncRewake` watcher, which runs
+  only when the user set `wake`.
+- **Narrow matcher.** `PreToolUse` matches only `mcp__.*__wise_comm_.*`, and
+  it denies those tools only inside a subagent.
+- **Opt-out per session.** `WISE_COMM=off`. A child of the workflow engine
+  (`WISE_STEP_TOKEN`) never joins.
 
 Any other `SessionStart` hook remains disallowed without the same argument:
 start hooks tax every session.

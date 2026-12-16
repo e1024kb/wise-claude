@@ -32,6 +32,9 @@ Commands:
                                daemon client commands; see each command's --help
   daemon serve|start|stop|status
                                background daemon wise-engined
+  hub serve|start|stop|status  message hub wise-hubd (Wise messaging between sessions)
+  comm <command>               Wise messaging: on|off|set|status|log|trace|purge|health and
+                               the communicator calls; see `comm help`
   mcp [--no-start]             stdio MCP server (thin daemon client; used by managed host registration)
   unit-mcp [--token <t>]       child-side stdio MCP server (wise_report/ask/context/checkpoint);
                                token and socket from WISE_STEP_TOKEN / WISE_ENGINE_SOCKET / WISE_DATA_ROOT
@@ -341,6 +344,14 @@ async def main(argv: Sequence[str], io: Io | None = None) -> int:
             from .daemon import daemon_command
 
             return await daemon_command(list(argv[1:]), io)
+        if command == "hub":
+            from .hub.server import hub_command
+
+            return await hub_command(list(argv[1:]), io)
+        if command == "comm":
+            from .hub.cli import comm_command
+
+            return await comm_command(list(argv[1:]), io)
         if command in ("mcp", "unit-mcp"):
             from .mcp_server import mcp_command, unit_mcp_command
 

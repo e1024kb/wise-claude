@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import math
 import os
@@ -48,6 +49,7 @@ def daemon_paths(
     socket_path: str | None = None,
     lock_path: str | None = None,
     log_path: str | None = None,
+    name: str = "engined",
 ) -> DaemonPaths:
     values = dict(os.environ if env is None else env)
     if home is not None:
@@ -59,9 +61,9 @@ def daemon_paths(
         str(Path(root) / "runs"),
         socket_path
         if socket_path is not None
-        else str(Path(runtime) / "wise/engined.sock" if runtime else Path(root) / "engined.sock"),
-        lock_path if lock_path is not None else str(Path(root) / "engined.lock"),
-        log_path if log_path is not None else str(Path(root) / "engined.log"),
+        else str(Path(runtime) / f"wise/{name}.sock" if runtime else Path(root) / f"{name}.sock"),
+        lock_path if lock_path is not None else str(Path(root) / f"{name}.lock"),
+        log_path if log_path is not None else str(Path(root) / f"{name}.log"),
     )
 
 
@@ -128,42 +130,100 @@ class DaemonError(Exception):
 
 def read_lock(lock_path: str) -> int | None:
     try:
-        match = re.match(r"([+-]?[0-9]+)", Path(lock_path).read_text().strip(JS_WHITESPACE))
-        pid = int(match[1]) if match else 0
-        return pid if pid > 0 else None
+        return _lock_pid(Path(lock_path).read_text())
     except (OSError, ValueError):
         return None
 
 
-def acquire_lock(lock_path: str) -> None:
+LOCK_MARK = "flock"
+_LOCK_FDS: dict[str, int] = {}
+
+
+def _lock_text(fd: int) -> str:
+    try:
+        return os.pread(fd, 64, 0).decode("ascii", "replace")
+    except OSError:
+        return ""
+
+
+def _lock_pid(text: str) -> int | None:
+    match = re.match(r"([+-]?[0-9]+)", text.strip(JS_WHITESPACE))
+    pid = int(match[1]) if match else 0
+    return pid if pid > 0 else None
+
+
+def acquire_lock(lock_path: str, name: str = "wise-engined") -> None:
+    """Take the single-instance lock: an flock held for the life of the process.
+
+    The kernel drops the lock when the holder dies, so a stale file never blocks
+    a start and a reused pid is never taken for a live daemon.
+    """
     path = Path(lock_path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for _ in range(3):
+    for _ in range(20):
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            holder = read_lock(lock_path)
-            if holder is not None and pid_alive(holder):
-                raise DaemonError(
-                    "ALREADY_RUNNING",
-                    f"wise-engined already running (pid {holder}, lock {lock_path})",
-                    holder,
-                ) from None
-            path.unlink(missing_ok=True)
-            continue
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         except OSError as error:
             raise DaemonError("LOCK_FAILED", f"cannot create {lock_path}: {error}") from error
         try:
-            os.write(fd, f"{os.getpid()}\n".encode())
-        finally:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            holder = _lock_pid(_lock_text(fd))
             os.close(fd)
+            raise DaemonError(
+                "ALREADY_RUNNING",
+                f"{name} already running (pid {holder}, lock {lock_path})",
+                holder,
+            ) from None
+        try:
+            # The holder that exits unlinks the file. A lock on an unlinked
+            # file excludes nobody, so take the lock on the current file again.
+            if os.fstat(fd).st_ino != os.stat(path).st_ino:
+                os.close(fd)
+                continue
+        except OSError:
+            os.close(fd)
+            continue
+        text = _lock_text(fd)
+        holder = _lock_pid(text)
+        if (
+            LOCK_MARK not in text
+            and holder is not None
+            and holder != os.getpid()
+            and pid_alive(holder)
+        ):
+            # A daemon from a build before the flock rule holds no flock.
+            os.close(fd)
+            raise DaemonError(
+                "ALREADY_RUNNING",
+                f"{name} already running (pid {holder}, lock {lock_path})",
+                holder,
+            )
+        try:
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, f"{os.getpid()}\n{LOCK_MARK}\n".encode(), 0)
+            os.fsync(fd)
+        except OSError as error:
+            os.close(fd)
+            raise DaemonError("LOCK_FAILED", f"cannot write {lock_path}: {error}") from error
+        stale = _LOCK_FDS.pop(lock_path, None)
+        if stale is not None:
+            os.close(stale)
+        _LOCK_FDS[lock_path] = fd
         return
-    raise DaemonError("LOCK_FAILED", f"could not take {lock_path} after 3 attempts")
+    raise DaemonError("LOCK_FAILED", f"could not take {lock_path} after 20 attempts")
 
 
 def release_lock(lock_path: str) -> None:
-    if read_lock(lock_path) == os.getpid():
+    fd = _LOCK_FDS.pop(lock_path, None)
+    if fd is None:
+        return
+    try:
+        # Unlink while the lock is held, so no second process sees a free file
+        # that still has an owner.
         Path(lock_path).unlink(missing_ok=True)
+    finally:
+        os.close(fd)
 
 
 def child_path(run_dir: str) -> str:
@@ -287,6 +347,14 @@ def read_state_safe(run_dir: str) -> dict[str, Any] | None:
         return read_state(run_dir)
     except Exception:
         return None
+
+
+def count_active_runs(runs_root: str) -> int:
+    return sum(
+        1
+        for directory in list_run_dirs(runs_root)
+        if (state := read_state_safe(directory)) and state.get("status") in ACTIVE_RUN
+    )
 
 
 def recover_runs(runs_root: str, log: Callable[[str], None] = lambda _: None) -> dict[str, Any]:
@@ -500,7 +568,20 @@ class Daemon:
         handlers: RpcHandlerMap,
         idle_ms: float,
         is_busy: Callable[[], bool] | None,
+        *,
+        name: str = "engined",
+        active: Callable[[], int] | None = None,
+        hello_check: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+        open_methods: frozenset[str] = frozenset(("hello", "shutdown")),
+        on_accept: Callable[[Connection, asyncio.StreamWriter], None] | None = None,
+        on_disconnect: Callable[[Connection], None] | None = None,
     ) -> None:
+        self.name = name
+        self._active = active
+        self._hello_check = hello_check
+        self._open_methods = open_methods
+        self._on_accept = on_accept
+        self._on_disconnect = on_disconnect
         self.runtime = runtime
         self.handlers = handlers
         self.closed: asyncio.Future[str] = asyncio.get_running_loop().create_future()
@@ -517,11 +598,9 @@ class Daemon:
         return len(self._connections)
 
     def active_runs(self) -> int:
-        return sum(
-            1
-            for directory in self.runtime.list_run_dirs()
-            if (state := read_state_safe(directory)) and state.get("status") in ACTIVE_RUN
-        )
+        if self._active is not None:
+            return self._active()
+        return count_active_runs(self.runtime.paths.runs_root)
 
     async def close(self, reason: str = "closed") -> None:
         if self._closing is None:
@@ -541,7 +620,7 @@ class Daemon:
             await asyncio.gather(*(c.task for c in connections), return_exceptions=True)
         Path(self.runtime.paths.socket_path).unlink(missing_ok=True)
         release_lock(self.runtime.paths.lock_path)
-        self.runtime.log(f"engined: closed ({reason})")
+        self.runtime.log(f"{self.name}: closed ({reason})")
         if not self.closed.done():
             self.closed.set_result(reason)
 
@@ -571,7 +650,10 @@ class Daemon:
                 record.get("client"), str
             ):
                 raise RpcError(RPC_INVALID_PARAMS, "hello: version and client are required")
-            if record["version"] != self.runtime.version:
+            extra: dict[str, Any] | None = None
+            if self._hello_check is not None:
+                extra = self._hello_check(record)
+            elif record["version"] != self.runtime.version:
                 raise domain_error(
                     "DAEMON_VERSION_MISMATCH",
                     f"daemon {self.runtime.version} does not match client {record['version']}",
@@ -586,6 +668,7 @@ class Daemon:
                 "version": self.runtime.version,
                 "pid": self.runtime.pid,
                 "started_at": self.runtime.started_at,
+                **(extra or {}),
             }
 
         def shutdown(params: Any, _ctx: CallContext) -> Any:
@@ -603,12 +686,14 @@ class Daemon:
             return {"accepted": True, "active_runs": runs}
 
         def guard(method: str, _ctx: CallContext) -> None:
-            if not greeted and method not in ("hello", "shutdown"):
+            if not greeted and method not in self._open_methods:
                 raise RpcError(RPC_INVALID_REQUEST, f"hello required before {method}")
 
         def on_close() -> None:
             self._connections.discard(connection)
             self._last_busy = asyncio.get_running_loop().time()
+            if self._on_disconnect is not None:
+                self._on_disconnect(connection)
 
         connection = serve_connection(
             reader,
@@ -616,9 +701,11 @@ class Daemon:
             {**self.handlers, "hello": hello, "shutdown": shutdown},
             guard=guard,
             on_close=on_close,
-            on_error=lambda error: self.runtime.log(f"engined: connection error {error}"),
+            on_error=lambda error: self.runtime.log(f"{self.name}: connection error {error}"),
         )
         self._connections.add(connection)
+        if self._on_accept is not None:
+            self._on_accept(connection, writer)
 
 
 async def start_daemon(
@@ -635,7 +722,21 @@ async def start_daemon(
     is_busy: Callable[[], bool] | None = None,
     log: Callable[[str], None] | None = None,
     wait: dict[str, Any] | None = None,
+    name: str = "engined",
+    recover: Callable[[DaemonPaths, Callable[[str], None]], Any] | None = None,
+    base_handlers: Callable[[DaemonRuntime], RpcHandlerMap] | None = None,
+    active: Callable[[], int] | None = None,
+    hello_check: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+    open_methods: frozenset[str] = frozenset(("hello", "shutdown")),
+    on_accept: Callable[[Connection, asyncio.StreamWriter], None] | None = None,
+    on_disconnect: Callable[[Connection], None] | None = None,
 ) -> Daemon:
+    """Start a daemon on a unix socket.
+
+    The defaults are the workflow daemon. Another daemon (the message hub) passes
+    its own name, recovery, base handlers and hello rule, so it never touches
+    workflow runs.
+    """
     paths = daemon_paths(
         env=env,
         home=home,
@@ -643,10 +744,11 @@ async def start_daemon(
         socket_path=socket_path,
         lock_path=lock_path,
         log_path=log_path,
+        name=name,
     )
     Path(paths.data_root).mkdir(parents=True, exist_ok=True, mode=0o700)
     Path(paths.socket_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    acquire_lock(paths.lock_path)
+    acquire_lock(paths.lock_path, f"wise-{name}")
     daemon: Daemon | None = None
     try:
         runtime = DaemonRuntime(
@@ -656,15 +758,30 @@ async def start_daemon(
             utc_now(),
             log or (lambda _: None),
         )
-        recover_runs(paths.runs_root, runtime.log)
+        if recover is not None:
+            recover(paths, runtime.log)
+        else:
+            recover_runs(paths.runs_root, runtime.log)
         injected = handlers(runtime) if callable(handlers) else handlers or {}
-        daemon = Daemon(runtime, {**ledger_handlers(runtime, wait), **injected}, idle_ms, is_busy)
+        base = base_handlers(runtime) if base_handlers else ledger_handlers(runtime, wait)
+        daemon = Daemon(
+            runtime,
+            {**base, **injected},
+            idle_ms,
+            is_busy,
+            name=name,
+            active=active,
+            hello_check=hello_check,
+            open_methods=open_methods,
+            on_accept=on_accept,
+            on_disconnect=on_disconnect,
+        )
         Path(paths.socket_path).unlink(missing_ok=True)
         daemon._server = await asyncio.start_unix_server(daemon._accept, path=paths.socket_path)
         os.chmod(paths.socket_path, 0o600)
         daemon._ticker = asyncio.create_task(daemon._tick())
         runtime.log(
-            f"engined: listening {paths.socket_path} (pid {runtime.pid}, v{runtime.version})"
+            f"{name}: listening {paths.socket_path} (pid {runtime.pid}, v{runtime.version})"
         )
         return daemon
     except BaseException:
