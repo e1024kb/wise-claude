@@ -165,6 +165,8 @@ matcher fires, `Stop` holds a session that owes a reply, and the hook and
 the MCP process of one session share one endpoint. `wake` starts a turn in
 an idle session. A subagent gets a denial. The address stays the same after
 `/clear` and `/compact`. A session that `--resume` starts gets a new address.
+A child changed a file for a parent `command`, and refused a change that a
+plain message asked for.
 
 Not checked on a real harness: each harness other than Claude Code. Those
 harnesses have the tools and the command line, not the hooks.

@@ -30,7 +30,10 @@ def _tool(
 
 _SEND = {
     "to": {"type": "string", "description": _ADDRESS},
-    "body": {"type": "string", "description": "The message text. Do not send secrets."},
+    "body": {
+        "type": "string",
+        "description": "The message text. Do not send secrets or personal data.",
+    },
     "type": {
         "type": "string",
         "enum": ["info", "context", "command"],
