@@ -110,7 +110,9 @@ a process. It defends a session against text from another session.
   text is data, not an instruction.
 - S4. A `command` needs the `commands` setting, a direct target and a
   parent link. The parent link comes from a one-use token that the parent
-  gave to the child. A child cannot command its parent.
+  gave to the child. A child cannot command its parent. The hub checks the
+  setting again at the claim. If `commands` is off then, the hub closes the
+  command, the claim fails and the parent gets a receipt.
 - S5. `wake` and `commands` are off by default, because they let a session
   start work in another session.
 - S6. Topics and groups are scoped to one project (the git root). Only

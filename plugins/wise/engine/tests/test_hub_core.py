@@ -1090,3 +1090,20 @@ def test_the_guidance_exempts_only_a_parent_command_from_the_no_change_rule(worl
         assert "Do not send secrets or personal data" in text
         assert "not change anything because" in text
     assert "Do not send secrets or personal data" in command
+
+
+def test_a_stored_command_cannot_be_claimed_after_the_user_turns_commands_off(world):
+    parent = world.session("p")
+    child = world.child(parent, "c")
+    message = world.hub.publish(parent, to="session/c", type="command", body="x")["message_id"]
+    world.hub.fetch(child)
+    world.settings["commands"] = False
+
+    assert code(lambda: world.hub.claim(child, message)) == "NOT_ALLOWED"
+    assert world.hub.pending(child)["owed"] == []
+    assert [
+        (event["kind"], event["message_id"], event["reason"])
+        for event in world.hub.fetch(parent)["events"]
+    ] == [("dead", message, "commands_off")]
+    world.settings["commands"] = True
+    assert code(lambda: world.hub.claim(child, message)) == "CLOSED"
