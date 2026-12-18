@@ -278,11 +278,17 @@ async def _await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
 
-def _prune_quietly(runs_root: str, env: Any) -> None:
+def _prune_quietly(runs_root: str, env: Any, log: Any) -> None:
     try:
-        prune_runs(runs_root, env)
-    except Exception:  # noqa: BLE001 - history cleanup must not break a run
-        pass
+        result = prune_runs(runs_root, env)
+        if result["pruned"] or result["failed"]:
+            failed = [f"{row['run_id']}: {row['reason']}" for row in result["failed"]]
+            log(
+                f"run history of {Path(runs_root).name}: pruned {len(result['pruned'])} "
+                f"({', '.join(result['pruned'])}); failed {len(failed)} ({'; '.join(failed)})"
+            )
+    except Exception as error:  # noqa: BLE001 - history cleanup must not break a run
+        log(f"run history prune failed: {error}")
 
 
 class Executor:
@@ -1869,7 +1875,7 @@ class Executor:
         # Run history: keep the newest ended runs of this project (WISE_RUN_HISTORY_CAP).
         # It runs beside the workflow, and a failure never stops the new run.
         asyncio.get_running_loop().run_in_executor(
-            None, _prune_quietly, str(Path(run_dir).parent), self.env
+            None, _prune_quietly, str(Path(run_dir).parent), self.env, self.rt.log
         )
         legacy = answers.get("permissions")
         if legacy not in ("allowlist", "full"):

@@ -235,18 +235,15 @@ async def test_a_request_wait_ends_when_another_message_arrives(cluster):
     second = await beta.call("request", to="session/alpha", body="b?", wait_s=20)
     assert second["reply"] is None and second["interrupted"] is True
     assert "wise_comm_read" in second["next"]
+    # The request of beta arrived in the middle of the wait of alpha, and ended it.
+    interrupted = await first
+    assert interrupted["reply"] is None and interrupted["interrupted"] is True
+    assert time.monotonic() - start < 10
     got = await beta.call("read")
     asked = [m for m in got["messages"] if m["body"] == "a?"][0]
     await beta.call("reply", message_id=asked["message_id"], body="A")
-    interrupted = await first
-    assert time.monotonic() - start < 10
-    # The wait of alpha ended for the request of beta, or it got the reply.
-    if interrupted["reply"] is None:
-        assert interrupted["interrupted"] is True
-        again = await alpha.call("await_reply", message_id=interrupted["message_id"], wait_s=5)
-        assert again["reply"]["body"] == "A"
-    else:
-        assert interrupted["reply"]["body"] == "A"
+    again = await alpha.call("await_reply", message_id=interrupted["message_id"], wait_s=5)
+    assert again["reply"]["body"] == "A"
     # A new request of alpha ends at once while the request of beta is unread.
     owed = await alpha.call("request", to="session/beta", body="c0?", wait_s=5)
     assert owed["interrupted"] is True

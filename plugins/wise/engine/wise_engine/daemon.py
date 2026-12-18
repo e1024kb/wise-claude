@@ -458,20 +458,28 @@ def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> 
     def status(params: Any, _: CallContext) -> Any:
         record = {} if params is UNDEFINED else as_record(params, "status")
         if "run_id" in record:
-            return summarize(
-                read_state(rt.require_run_dir(require_string(record, "run_id", "status")))
-            )
+            run_id = require_string(record, "run_id", "status")
+            try:
+                return summarize(read_state(rt.require_run_dir(run_id)))
+            except FileNotFoundError:
+                # The run history prune removed it between the lookup and the read.
+                raise domain_error(
+                    "RUN_NOT_FOUND", f"no such run: {run_id}", {"run_id": run_id}
+                ) from None
         limit = optional_number(record, "limit", "status")
         limit = STATUS_LIMIT if limit is None else int(min(max(1, limit), STATUS_LIMIT_MAX))
-        directories = rt.list_run_dirs()
-        if "cwd" in record:
-            slug = str(Path(rt.paths.runs_root) / cwd_slug(require_string(record, "cwd", "status")))
-            directories = [d for d in directories if str(Path(d).parent) == slug]
-        states = [
-            summarize(state)
-            for directory in directories
-            if (state := read_state_safe(directory)) is not None
-        ]
+        wanted = require_string(record, "cwd", "status") if "cwd" in record else None
+        slug = str(Path(rt.paths.runs_root) / cwd_slug(wanted)) if wanted else ""
+        states = []
+        for directory in rt.list_run_dirs():
+            state = read_state_safe(directory)
+            if state is None:
+                continue
+            # A run in its own worktree has that worktree as `cwd` and the project as `source_cwd`.
+            if wanted and str(Path(directory).parent) != slug:
+                if wanted not in (state.get("cwd"), state.get("source_cwd")):
+                    continue
+            states.append(summarize(state))
         states.sort(key=lambda state: state.get("last_activity_at", ""), reverse=True)
         # A run that still works or waits is always listed. The limit counts the ended runs.
         kept, ended = [], 0

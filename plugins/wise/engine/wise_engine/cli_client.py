@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import sys
+from pathlib import Path
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -48,7 +49,8 @@ Commands:
                               from stdin (approve|reject, an option value, or text)
   wait <run_id> [--after <seq>] [--timeout-ms <n>]
                               one wait call: events past <seq>, gate, status, done
-  status [run_id]             one run or every run
+  status [run_id] [--limit N] [--cwd DIR]
+                              one run, or the open runs and the newest ended runs
   nudge <run_id> <step> <message>
   answer <run_id> <gate_id> <value>
   cancel <run_id> [--reason <text>]
@@ -716,7 +718,16 @@ async def cmd_direct(parsed: Json, io: Any, out: Out) -> int:
         command = parsed["cmd"]
         if command == "status":
             run_id = parsed["positional"][0] if parsed["positional"] else None
-            result = await client.call("status", {"run_id": run_id} if run_id else {})
+            params: Json = {"run_id": run_id} if run_id else {}
+            if not run_id:
+                limit, project = str_flag(parsed, "limit"), str_flag(parsed, "cwd")
+                if limit is not None:
+                    if not limit.isdigit():
+                        raise UsageError("--limit takes a number")
+                    params["limit"] = int(limit)
+                if project is not None:
+                    params["cwd"] = str(Path(project).resolve())
+            result = await client.call("status", params)
             out.emit(result, lambda: format_status(result))
             return 0
         run_id = require_arg(parsed, 0, "run_id")

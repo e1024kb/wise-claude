@@ -288,7 +288,7 @@ def test_basic_execution(tmp_path, workflow, status):
 def test_a_new_run_prunes_the_old_ended_runs_of_its_project(tmp_path):
     async def scenario():
         rig = Rig(tmp_path)
-        rig.executor.env["WISE_RUN_HISTORY_CAP"] = "2"
+        rig.executor.env.update(WISE_RUN_HISTORY_CAP="2", WISE_RUN_HISTORY_MIN_AGE_S="0")
         try:
             ids = []
             for _ in range(4):
@@ -297,11 +297,12 @@ def test_a_new_run_prunes_the_old_ended_runs_of_its_project(tmp_path):
                 ids.append(run["run_id"])
             for _ in range(100):
                 left = {Path(d).name for d in rig.rt.list_run_dirs()}
-                if len(left) <= 2:
+                if len(left) <= 3:
                     break
                 await asyncio.sleep(0.05)
-            # The cap is 2, and the run that starts counts in it.
-            assert left == set(ids[2:]), left
+            # The cap is 2 ended runs. The run that started the prune is not counted.
+            assert left == set(ids[1:]), left
+            assert any("pruned 1" in line for line in rig.logs)
         finally:
             await rig.close()
 

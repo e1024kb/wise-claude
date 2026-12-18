@@ -355,17 +355,28 @@ def list_resumable_runs(runs_root: str | Path) -> list[Json]:
     return sorted(rows, key=lambda r: r["last_activity_at"], reverse=True)
 
 
-# A run folder with no readable state is an orphan only after this time.
+# A run folder with no state file is an orphan only after this time.
 ORPHAN_MIN_AGE_S = 3600.0
+# An ended run is never pruned before this age (WISE_RUN_HISTORY_MIN_AGE_S). Its parent
+# session, a report or a later run can still read it.
+PRUNE_MIN_AGE_S_DEFAULT = 86400
+PRUNE_OFF = frozenset(["0", "off", "none", "false"])
+# Folders that hold step output only. The search for a git checkout does not enter them.
+_NO_CHECKOUT = frozenset(["logs", "node_modules", "plans", "context", "units"])
 
 
-def _holds_worktree(run_dir: Path) -> bool:
-    """True when the run folder has a git worktree (`worktrees/<a>` or `worktrees/<a>/<b>`)."""
-    base = run_dir / "worktrees"
+def _holds_checkout(run_dir: Path, depth: int = 4) -> bool:
+    """True when a git checkout (a worktree or a clone) is in the run folder, up to `depth`."""
     try:
-        return any(base.glob("*/.git")) or any(base.glob("*/*/.git"))
+        for child in run_dir.iterdir():
+            if child.name == ".git":
+                return True
+            if depth > 1 and child.name not in _NO_CHECKOUT and child.is_dir():
+                if not child.is_symlink() and _holds_checkout(child, depth - 1):
+                    return True
     except OSError:
         return True
+    return False
 
 
 def _is_young(run_dir: Path) -> bool:
@@ -375,40 +386,82 @@ def _is_young(run_dir: Path) -> bool:
         return True
 
 
+def _age_s(stamp: str) -> float | None:
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return time.time() - when.timestamp()
+
+
+def _open_run_texts(all_projects: Path) -> list[tuple[str, str]]:
+    """The state text of each run that is not ended, in every project: (run folder, text)."""
+    found = []
+    for project in _run_dirs(all_projects):
+        for run in _run_dirs(project):
+            try:
+                text = state_path(run).read_text()
+                status = json.loads(text).get("status")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if not _history_terminal(status):
+                found.append((run.name, text))
+    return found
+
+
 def prune_runs(
     runs_root: str | Path, env: Mapping[str, str] | None = None, dry_run: bool = False
 ) -> Json:
+    """Delete the ended runs of one project beyond the newest WISE_RUN_HISTORY_CAP.
+
+    These stay: a run that is not ended (failed runs included), a legacy run, a run with an
+    unreadable state, a run younger than the minimum age, a run that holds a git checkout,
+    and a run that a run which is not ended refers to (a plan, a context file).
+    """
     result: Json = {"pruned": [], "failed": []}
+    source = os.environ if env is None else env
+    if source.get("WISE_RUN_HISTORY_CAP", "").strip().lower() in PRUNE_OFF:
+        return result
     cap = env_positive_int("WISE_RUN_HISTORY_CAP", RUN_HISTORY_CAP_DEFAULT, env)
+    raw_age = source.get("WISE_RUN_HISTORY_MIN_AGE_S", "").strip()
+    min_age = int(raw_age) if re.fullmatch(r"[0-9]+", raw_age) else PRUNE_MIN_AGE_S_DEFAULT
     root = Path(runs_root).resolve()
     if not root.is_dir():
         return result
-    entries = []
+    ended = []
     for child in _run_dirs(root):
-        if not child.is_dir():
+        if not child.is_dir() or (child / "state.yaml").exists():
+            # Legacy run history stays protected until an explicit archive operation.
+            continue
+        if not state_path(child).exists():
+            # No state file: an orphan, but a new one can be a run that starts now.
+            if not _is_young(child):
+                ended.append(("", child.name, child))
             continue
         state = _read_state_loose(child)
-        orphan = state is None and not (child / "state.yaml").exists()
-        if _holds_worktree(child) or (orphan and _is_young(child)):
-            # A git worktree can hold work that is not pushed. A new folder with no state
-            # can be a run that starts now. Both stay, and neither counts in the cap.
+        if state is None or not _history_terminal(state.get("status")):
             continue
-        # Legacy run history stays protected until an explicit archive operation.
-        legacy = (child / "state.yaml").exists()
-        terminal = not legacy and (state is None or _history_terminal(state.get("status")))
-        last = (_str(state, "last_activity_at") or _str(state, "started_at")) if state else ""
-        entries.append((last, child.name, terminal, child))
-    protected = sum(not e[2] for e in entries)
-    terminal_entries = sorted((e for e in entries if e[2]), reverse=True)
-    for _, name, _, child in terminal_entries[max(0, cap - protected) :]:
+        last = _str(state, "last_activity_at") or _str(state, "started_at")
+        ended.append((last, child.name, child))
+    beyond = sorted(ended, reverse=True)[cap:]
+    open_texts = _open_run_texts(root.parent) if beyond else []
+    for last, name, child in beyond:
         try:
             if not child.resolve().is_relative_to(root) or child.resolve() == root:
                 continue
-            if dry_run:
-                pass
-            elif child.is_symlink():
-                child.unlink()
-            else:
+            age = _age_s(last) if last else None
+            if last and (age is None or age < min_age):
+                continue
+            if any(name in text for other, text in open_texts if other != name):
+                continue
+            if child.is_symlink():
+                if not dry_run:
+                    child.unlink()
+            elif _holds_checkout(child):
+                continue
+            elif not dry_run:
                 shutil.rmtree(child)
             result["pruned"].append(name)
         except OSError as error:

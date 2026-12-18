@@ -985,12 +985,21 @@ finish. It never forces the restart. `shutdown` with `when: now` is
 refused while runs are active unless `force: true` (CLI: `daemon stop
 --now --force`), so a concurrent client cannot kill a long epic run.
 
-Run history: each run that starts prunes terminal runs in the same cwd
-beyond `WISE_RUN_HISTORY_CAP` (default 25), oldest by `last_activity_at`.
-Non-terminal runs, failed runs, legacy runs and a run folder that holds
-a git worktree are never pruned. A folder with no state is pruned only
-after one hour. To prune
-without a new run, use `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wise-helpers.py" prune-runs`:
+Run history: each run that starts prunes the completed and cancelled runs
+of the same cwd beyond the newest `WISE_RUN_HISTORY_CAP` (default 25).
+The daemon log lists the pruned runs. These runs are never pruned:
+
+- a run that is not ended, a failed run and a legacy run
+- a run that ended less than 24 hours ago (`WISE_RUN_HISTORY_MIN_AGE_S`)
+- a run folder that holds a git checkout (a worktree or a clone)
+- a run that a run which is not ended refers to (a plan, a context file)
+- a run whose `state.json` cannot be read
+
+A folder with no state file is pruned only after one hour.
+`WISE_RUN_HISTORY_CAP=off` (or `0`) keeps all history. The daemon reads
+both variables when it starts, so restart it after a change
+(`wise-engine daemon stop`). To prune without a new run, use
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wise-helpers.py" prune-runs`:
 `--dry-run` lists the runs and deletes nothing, `--all` covers every
 project on this machine.
 
@@ -1018,7 +1027,8 @@ project on this machine.
 ```
 
 `state.json` is the truth; `wise_status` and `wise-engine report` are
-derived from it. Never under the project tree, never auto-cleaned.
+derived from it. Never under the project tree. Old ended runs are pruned
+(see "Run history" above).
 
 ## Child channel
 
@@ -1252,7 +1262,7 @@ The tool schemas and descriptions are in `engine/wise_engine/mcp_server.py`.
 | `wise_run` | `workflow`, `cwd`, `answers`, `context`, `inputs` | `{run_id, status: running}`. Errors: `WORKFLOW_NOT_FOUND`, `WORKFLOW_INVALID {issues[]}`, `REQUIRES_MISSING {missing[]}`, `MISSING_ANSWERS {missing[], questions[]}`, `AUTH_REQUIRED {login_cmd}`. |
 | `wise_wait` | `run_id`, `after?`, `timeout_ms?` | `{events, status, gate?, done}`. Returns at once for `gated` and `paused`. |
 | `wise_answer` | `run_id`, `gate_id`, `value` | `{accepted}`; `GATE_STALE`. |
-| `wise_status` | `run_id?` | One `RunSummary` (`run_id, workflow, status, started_at, last_activity_at, completed_at?, cwd, gate?, children?, usage_total?`) or, without `run_id`, the runs that still work or wait and the newest completed or cancelled runs (`limit`, default 50, at most 1000), newest activity first. `cwd` keeps the runs of one project. |
+| `wise_status` | `run_id?`, `limit?`, `cwd?` | One `RunSummary` (`run_id, workflow, status, started_at, last_activity_at, completed_at?, cwd, gate?, children?, usage_total?`) or, without `run_id`, the runs that still work or wait and the newest completed or cancelled runs (`limit`, default 50, at most 1000), newest activity first. `cwd` keeps the runs of one project. |
 | `wise_cancel` | `run_id`, `reason?` | `{status: cancelled}`. |
 | `wise_nudge` | `run_id`, `step`, `message` | `{delivered}`. |
 | `wise_resume` | `run_id` | `{run_id, status}`. |
@@ -1309,7 +1319,8 @@ codes: 0 ok, 1 error or run failed / cancelled, 2 not found, 64 usage,
 | `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` | Data root, engine config, socket location. |
 | `CLAUDE_PLUGIN_DATA`, `WISE_DATA_DIR` | User definitions root (see [Where things live](#where-things-live)). |
 | `WISE_EFFORT_CEILING` | Policy ceiling overrides. |
-| `WISE_RUN_HISTORY_CAP` | Terminal runs kept per cwd, default 25. |
+| `WISE_RUN_HISTORY_CAP` | Completed and cancelled runs kept per cwd, default 25. `off` or `0` keeps all. |
+| `WISE_RUN_HISTORY_MIN_AGE_S` | An ended run is never pruned before this age in seconds, default 86400. |
 | `WISE_SESSION_STALE_SECS` | Seconds since `last_activity_at` after which a non-terminal run tagged with the same harness session counts as abandoned rather than a conflict, default 1800. |
 | `CLAUDE_CODE_SESSION_ID`, `WISE_SESSION_ID` | Session id the profile store is keyed on (else newest transcript, else `local-<cwd-slug>`); skills only. |
 | `WISE_STEP_TOKEN`, `WISE_ENGINE_SOCKET`, `WISE_DATA_ROOT` | Set by the engine in every child for `unit-mcp`. |

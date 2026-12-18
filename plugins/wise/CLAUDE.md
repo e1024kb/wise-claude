@@ -409,7 +409,7 @@ one-liners below are the rule, not the argument for it.
   (a) the init registry, see below;
   (b) workflow run state, which is per-workspace by design and lives
   under `~/.local/share/wise/runs/<cwd-slug>/` (off-tree, off
-  `.claude/**`, never auto-cleaned); and
+  `.claude/**`; old ended runs are pruned beyond `WISE_RUN_HISTORY_CAP`); and
   (c) the **insights store** under `~/.local/share/wise/insights/`
   (`ledger.jsonl` + `candidates.json` + `decisions.json` +
   `skill-backups/<ts>/<name>/` + `snapshots/<ts>/{index,skills}/`), the
