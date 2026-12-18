@@ -88,7 +88,23 @@ A harness without hooks uses `wise_comm_read(wait_s=...)` between steps.
 | `wake` | `false` | A message can start a turn in an idle session. |
 | `commands` | `false` | A parent can send a `command` to its own child. |
 | `global` | `true` | `global/...` channels work across projects. |
+| `show` | `true` | A session shows each message that it receives or sends as a marked block in its chat. A session reads this setting at its start. |
 | `global_allow` | `[]` | When not empty, only these global channels work. |
+
+## Use in the conductor and in workflows
+
+- `/wise-conductor` invites each child session (`wise_comm_invite`) when
+  messaging is on. A child reports its progress to `@parent`. The
+  conductor sends to `session/<name>` or `@children`, and uses a `command`
+  for a pause, a resume and a review round when `commands` is on. With
+  `commands` off, these three go through the host's session message tool.
+- `/wise-workflow-run` in a child session reports the run id, the PR, each
+  gate and the result of the run to `@parent`.
+- An idle session does not read a message by itself (`wake` is off by
+  default). The sender then also sends one line through the host's session
+  message tool, which starts a turn.
+- A step child of the workflow engine and a subagent stay out of the hub
+  (S9). The session that conducts the run relays for them.
 
 ## Security model
 

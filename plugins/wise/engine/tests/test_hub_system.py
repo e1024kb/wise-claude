@@ -1099,6 +1099,8 @@ async def test_command_line_controls(root):
             assert cli(root, "comm", "status", **extra).returncode == 0
         assert cli(root, "comm", "set", "commands", "true").returncode == 0
         assert cli(root, "comm", "set", "enabled", "true").returncode == 64
+        assert cli(root, "comm", "set", "show", "false").returncode == 0
+        assert '"show": false' in cli(root, "comm", "settings").stdout.replace("False", "false")
         assert cli(root, "hub", "status").returncode == 0
         assert cli(root, "comm", "purge").returncode == 0
     finally:

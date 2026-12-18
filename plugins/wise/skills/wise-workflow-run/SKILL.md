@@ -8,7 +8,7 @@ description: >-
   the workflow", "kick off <workflow-name>", or types
   `/wise-workflow-run`.
 argument-hint: "[<workflow-name> [<input1> <free-form remainder…>]]"
-allowed-tools: Read, Write, Skill, AskUserQuestion, TodoWrite, Task, Agent, TeamCreate, TeamDelete, SendMessage, Monitor, TaskCreate, TaskList, TaskGet, TaskUpdate, TaskOutput, TaskStop, Bash(bash:*), Bash(python3:*), Bash(cat:*), Bash(mkdir:*), Bash(git:*), Bash(test:*)
+allowed-tools: Read, Write, Skill, AskUserQuestion, TodoWrite, Task, Agent, TeamCreate, TeamDelete, SendMessage, Monitor, TaskCreate, TaskList, TaskGet, TaskUpdate, TaskOutput, TaskStop, mcp__wise-engine__wise_comm_peers, mcp__wise-engine__wise_comm_publish, Bash(bash:*), Bash(python3:*), Bash(cat:*), Bash(mkdir:*), Bash(git:*), Bash(test:*)
 ---
 
 # /wise-workflow-run - the conductor
@@ -281,6 +281,20 @@ never fold several returns into one summary line and never skip
 When you act on the run yourself (a nudge, fetching something a step
 lost, a second run), say what you are doing and why in one line before
 the tool call, and what came back after it.
+
+Wise messaging: when this session has the `wise_comm_*` tools and
+`wise_comm_peers` shows a `parent` for it, this session is a child in
+[Wise messaging](../../references/communicator.md). Check this one time,
+before the first wait. Then send one line to the parent with
+`wise_comm_publish(to="@parent", body=...)` for these events only:
+`run.started` (with the run id), a PR URL (from a `step.done` or
+`unit.done` verdict, else from `wise_status {run_id}` at the end of the
+run), a `step.progress` with `kind` `blocker`, `gate.opened`, and the end
+of the run (`done: true`, with the result). Send nothing for other
+`step.progress` events. With no parent, or when a `wise_comm_*`
+tool fails, skip this and continue: a message never holds the run. The
+engine's step children do not join the hub. They report through
+`wise_report`, and this session relays.
 
 `gate` present: use the host control reference's explicit-answer route with
 `gate.message` and `gate.options`
