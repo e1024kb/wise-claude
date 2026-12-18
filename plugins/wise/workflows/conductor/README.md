@@ -188,10 +188,11 @@ draft, and nothing is merged.
 
 When the user turned on [Wise messaging](../../../../docs/wise/messaging.md)
 and the conductor session has the `wise_comm_*` tools, `conductor mode`
-reports `messaging: true`. The conductor then uses the message hub in
-every runtime mode:
+reports `messaging: true`. It needs the `push` setting too, and no
+`WISE_COMM=off`. The conductor then uses the message hub:
 
-1. The conductor calls `wise_comm_invite` for each child and stores the
+1. The conductor calls `wise_comm_invite` for each child (not in fallback
+   mode, where a background agent cannot join) and stores the
    reserved name in the row (`comm_name`). `conductor brief --comm-name N
    --comm-token T` adds the join step and the report rules to the brief.
 2. A child sends its run id, its PR URL, each blocker and its result to
@@ -200,6 +201,8 @@ every runtime mode:
 3. The conductor sends to `session/<comm_name>`, or to `@children` for
    all children. With the `commands` setting on, a pause, a resume and a
    review round go as a `command`, and the child's reply confirms it.
+   With `commands` off they go through the host route, because a child
+   does not make a change for a plain message.
 4. A busy child reads a message when its tool call ends. An idle session
    does not read a message by itself, so the conductor also sends one
    line through the host route (session message, `t3_thread_send`). A
@@ -229,7 +232,7 @@ engine child of `ticket-auto` does not join the hub: it reports through
 5. Child to conductor: the child's turn-end report reaches the conductor
    on its own. A blocked child messages the conductor's session id.
    With Wise messaging on, the child also sends each progress line to
-   `@parent` (see "Wise messaging" below).
+   `@parent` (see "Wise messaging" above).
 6. The conductor binds every child PR to its own session (`bind_pr`) as
    soon as the PR exists, so its PR panel lists every PR of the effort.
    The client sets the panel order. The status report gives the work

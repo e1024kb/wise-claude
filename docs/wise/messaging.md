@@ -96,7 +96,8 @@ A harness without hooks uses `wise_comm_read(wait_s=...)` between steps.
 - `/wise-conductor` invites each child session (`wise_comm_invite`) when
   messaging is on. A child reports its progress to `@parent`. The
   conductor sends to `session/<name>` or `@children`, and uses a `command`
-  for a pause, a resume and a review round when `commands` is on.
+  for a pause, a resume and a review round when `commands` is on. With
+  `commands` off, these three go through the host's session message tool.
 - `/wise-workflow-run` in a child session reports the run id, the PR, each
   gate and the result of the run to `@parent`.
 - An idle session does not read a message by itself (`wake` is off by

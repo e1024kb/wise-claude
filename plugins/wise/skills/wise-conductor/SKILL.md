@@ -132,8 +132,8 @@ answer "C3: retarget it" or "skip N2" in one line.
 - Empty `$ARGUMENTS`: run `H latest`. When it prints a conductor, offer to
   resume it or start a new one. Otherwise ask for the initial prompt as
   free text.
-- `--resume [<conductor-id>]`: load that conductor (or `H latest`) and go
-  to step 4. An unknown id is an error: print it and stop.
+- `--resume [<conductor-id>]`: load that conductor (or `H latest`), run
+  `H mode` again (step 1a) and go to step 4. An unknown id is an error: print it and stop.
 - Any other text is the initial prompt (step 0). Placeholder-looking text
   (`<prompt>`, `$VAR`, `TODO`, `...`) is an error: print it and stop.
 
@@ -253,14 +253,16 @@ to find the PR before the child reports it.
 3d. Overlap (L9): pass the ledger rows of open sibling PRs in the same
 area (same component, same files, same epic) as `--siblings-json`.
 
-3e. Invite the child (only with `messaging: true`). Call
+3e. Invite the child (only with `messaging: true`, and never in
+`fallback` mode: a background agent cannot join the hub). Call
 `wise_comm_invite(name=<the row's name>)`. On `NAME_TAKEN` (a child that
 starts again), add a suffix: `<name>-2`, `<name>-3`. Record the name:
 `H update-child --ref <KEY>` with `{"comm_name": <name>}`. Never store the
 token in the ledger or a file.
 
 Write the brief: `H brief --id <id> --ref <KEY> --ticket-json <file> --siblings-json <file> --conductor-session <conductor session id>`.
-With an invite, add `--comm-name <name> --comm-token <token>`: the brief
+With an invite, add `--comm-name=<name> --comm-token=<token>` (with `=`,
+because a token can start with `-`): the brief
 then tells the child to join and to send its progress to `@parent`.
 Use the full text unchanged as the child prompt.
 
@@ -358,9 +360,9 @@ again (step 1g). On each user message, child message or tracker line:
      ticket. WARNING: a text message alone does not stop a `ticket-auto`
      run, and a run that continues can merge the old implementation.
      Send its session "Pause: cancel your ticket-auto run with
-     `wise_cancel`, push, report the cancelled run id and wait." With
-     `commands: true`, send it as a command (step 4a): the reply holds
-     the cancelled run id. Record
+     `wise_cancel`, push, report the cancelled run id and wait." Send it
+     as step 4a says: as a command with `commands: true` (the reply holds
+     the cancelled run id), else through the host route. Record
      `held` only after the child reports the cancelled run id. In
      fallback, call `wise_cancel` with the row's `run_id` yourself. In T3
      Code, record the `run_id` from the child's report in the row. When the
@@ -392,23 +394,29 @@ again (step 1g). On each user message, child message or tracker line:
 
 With `messaging: true` and a row that has a `comm_name`:
 
-1. Send the text with `wise_comm_publish(to="session/<comm_name>", body=...)`.
-   Start the body with the child code. Use `wise_comm_request` when you
-   need the answer in this turn and the receipt shows the child as `busy`.
-   Use `@children` for one notice to all children.
-2. With `commands: true`, send a pause, a resume or a review round as a
-   command: `wise_comm_request(to="session/<comm_name>", type="command", body=...)`.
+1. Read the child's presence with `wise_comm_peers`.
+2. `expected` (the child did not join yet): send the whole text through
+   the host route, not through the hub.
+3. A pause, a resume or a review round asks the child to change
+   something. With `commands: true`, send it as a command:
+   `wise_comm_request(to="session/<comm_name>", type="command", body=...)`.
    The child claims it, does it and replies. With `commands: false`, send
-   the same text as `info`. The brief already lets a child obey a pause,
-   a resume and a review round from its conductor.
-3. Read the receipt. `busy`: the child gets the message when its current
-   tool call ends, so do nothing more. `idle`, `expected` or
-   `unreachable`: the child does not read the message by itself. Then
+   the whole text through the host route: a child does not make a change
+   for a plain Wise message.
+4. Other text: send it with
+   `wise_comm_publish(to="session/<comm_name>", body=...)`. Start the body
+   with the child code. Use `wise_comm_request` when you need the answer
+   in this turn and the child is `busy`. Use `@children` for one notice
+   to all children.
+5. `busy`: the child gets the message when its current tool call ends, so
+   do nothing more. Any other presence (`idle`, `stalled`,
+   `unreachable`): the child does not read the message by itself. Then
    also send one line through the host route: "Read your Wise messages
    and act on them." The host route starts the child's turn, and the
    hook then puts the stored message in its context.
-4. Show each message that you send or receive as the marked block of the
-   session intro, so that the user sees the conversation in this chat.
+6. When your session intro has the template for a marked block, show each
+   message that you send or receive as that block, so that the user sees
+   the conversation in this chat.
 
 The host route: send to the row's `session_id` (`local_...`), never to a
 display name. In T3 Code, call `mcp__t3-code__t3_thread_send` with
@@ -417,8 +425,11 @@ holds a new `taskId`, record it. In fallback, message the agent by its
 name. With `messaging: false`, or for a row with no `comm_name`, send the
 whole text through the host route.
 
-If a `wise_comm_*` tool reports that the communicator is not healthy,
-call `wise_comm_health`, use the host route for this message and continue.
+If a `wise_comm_*` tool returns an error (not healthy, `PAUSED`,
+`NO_PARENT`, `NOT_ALLOWED`, `NO_RECEIVERS`, an unknown name), send the
+whole text through the host route and continue. A conductor that started
+again has a new address: its earlier children then do not reach it as
+`@parent`, and their turn-end reports are their reports.
 
 ### 5. Verify before reporting
 

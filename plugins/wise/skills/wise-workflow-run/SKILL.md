@@ -8,7 +8,7 @@ description: >-
   the workflow", "kick off <workflow-name>", or types
   `/wise-workflow-run`.
 argument-hint: "[<workflow-name> [<input1> <free-form remainder…>]]"
-allowed-tools: Read, Write, Skill, AskUserQuestion, TodoWrite, Task, Agent, TeamCreate, TeamDelete, SendMessage, Monitor, TaskCreate, TaskList, TaskGet, TaskUpdate, TaskOutput, TaskStop, Bash(bash:*), Bash(python3:*), Bash(cat:*), Bash(mkdir:*), Bash(git:*), Bash(test:*)
+allowed-tools: Read, Write, Skill, AskUserQuestion, TodoWrite, Task, Agent, TeamCreate, TeamDelete, SendMessage, Monitor, TaskCreate, TaskList, TaskGet, TaskUpdate, TaskOutput, TaskStop, mcp__wise-engine__wise_comm_peers, mcp__wise-engine__wise_comm_publish, Bash(bash:*), Bash(python3:*), Bash(cat:*), Bash(mkdir:*), Bash(git:*), Bash(test:*)
 ---
 
 # /wise-workflow-run - the conductor
@@ -282,9 +282,10 @@ When you act on the run yourself (a nudge, fetching something a step
 lost, a second run), say what you are doing and why in one line before
 the tool call, and what came back after it.
 
-Wise messaging: when the session intro names a parent session, this
-session is a child in [Wise messaging](../../references/communicator.md).
-Then send one line to the parent with
+Wise messaging: when this session has the `wise_comm_*` tools and
+`wise_comm_peers` shows a `parent` for it, this session is a child in
+[Wise messaging](../../references/communicator.md). Check this one time,
+before the first wait. Then send one line to the parent with
 `wise_comm_publish(to="@parent", body=...)` for these events only:
 `run.started` (with the run id), a PR URL in a `step.done` verdict,
 `gate.opened`, and the end of the run (`done: true`, with the result).

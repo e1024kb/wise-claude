@@ -345,6 +345,33 @@ def test_messaging_needs_the_tools_and_the_setting(env):
     assert c.messaging_state(["Bash"], env) == {"messaging": False, "commands": False}
     write_settings({"commands": True}, env)
     assert c.messaging_state(tools, env) == {"messaging": True, "commands": True}
+    off = {"messaging": False, "commands": False}
+    assert c.messaging_state(tools, {**env, "WISE_COMM": "off"}) == off
+    write_settings({"push": False}, env)
+    assert c.messaging_state(tools, env) == off
+
+
+def test_brief_cli_takes_the_invite_and_refuses_half_of_it(repo, env, capsys):
+    make(repo, env)
+    base = ["--id", "local_conductor", "--cwd", str(repo)]
+    assert c.cli(["add-child", *base, "--kind", "topic", "--ref", "Look"], env) == 0
+    fields = repo / "f.json"
+    fields.write_text('{"comm_name": "look"}')
+    assert c.cli(["update-child", *base, "--ref", "Look", "--fields-json", str(fields)], env) == 0
+    capsys.readouterr()
+    token = "-" + "A" * 31  # the hub can make a token that starts with a dash
+    brief = ["brief", *base, "--ref", "Look"]
+    assert c.cli([*brief, "--comm-name=look", f"--comm-token={token}"], env) == 0
+    assert f'parent_token="{token}"' in capsys.readouterr().out
+    assert c.cli([*brief, "--comm-name=look"], env) == 2
+    assert "together" in capsys.readouterr().err
+    assert c.cli(["show", *base], env) == 0
+    shown = capsys.readouterr().out
+    assert '"comm_name": "look"' in shown and token not in shown
+    with pytest.raises(c.ConductorError):
+        c.comm_lines({"code": "C1"}, {"name": "look\n", "token": "A" * 32})
+    assert c.cli(["mode", "--tools", "x__wise_comm_invite"], env) == 0
+    assert json.loads(capsys.readouterr().out)["messaging"] is False
 
 
 # -- verification ------------------------------------------------------------
