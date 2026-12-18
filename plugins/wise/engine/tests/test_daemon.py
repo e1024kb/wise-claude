@@ -236,7 +236,7 @@ async def test_status_limits_the_ended_runs_and_filters_a_project(daemon, client
     assert len(await client.call("status", {})) == 5
     # The limit counts ended runs, newest first. The old run that still works stays.
     two = [row["run_id"] for row in await client.call("status", {"limit": 2})]
-    assert two == [ended[2], ended[1], live_id]
+    assert two == [ended[2], ended[1], failed_id, live_id]
     one_project = await client.call("status", {"cwd": "/proj/a", "limit": 1000})
     assert {row["run_id"] for row in one_project} == {*ended, failed_id}
     assert await client.call("status", {"cwd": "/proj/none"}) == []

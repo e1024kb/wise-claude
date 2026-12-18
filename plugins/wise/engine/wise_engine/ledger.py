@@ -355,6 +355,26 @@ def list_resumable_runs(runs_root: str | Path) -> list[Json]:
     return sorted(rows, key=lambda r: r["last_activity_at"], reverse=True)
 
 
+# A run folder with no readable state is an orphan only after this time.
+ORPHAN_MIN_AGE_S = 3600.0
+
+
+def _holds_worktree(run_dir: Path) -> bool:
+    """True when the run folder has a git worktree (`worktrees/<a>` or `worktrees/<a>/<b>`)."""
+    base = run_dir / "worktrees"
+    try:
+        return any(base.glob("*/.git")) or any(base.glob("*/*/.git"))
+    except OSError:
+        return True
+
+
+def _is_young(run_dir: Path) -> bool:
+    try:
+        return time.time() - run_dir.stat().st_mtime < ORPHAN_MIN_AGE_S
+    except OSError:
+        return True
+
+
 def prune_runs(
     runs_root: str | Path, env: Mapping[str, str] | None = None, dry_run: bool = False
 ) -> Json:
@@ -368,6 +388,11 @@ def prune_runs(
         if not child.is_dir():
             continue
         state = _read_state_loose(child)
+        orphan = state is None and not (child / "state.yaml").exists()
+        if _holds_worktree(child) or (orphan and _is_young(child)):
+            # A git worktree can hold work that is not pushed. A new folder with no state
+            # can be a run that starts now. Both stay, and neither counts in the cap.
+            continue
         # Legacy run history stays protected until an explicit archive operation.
         legacy = (child / "state.yaml").exists()
         terminal = not legacy and (state is None or _history_terminal(state.get("status")))

@@ -1740,15 +1740,15 @@ class Hub:
     def arrived_after(
         self, endpoint_id: str, mark: int, request_id: str, owed: bool = False
     ) -> bool:
-        """True when a message that is not a reply to `request_id` arrived after `mark`.
+        """True when an unread request or command arrived after `mark`.
 
-        With `owed`, an unread request or command from before the mark counts too: its sender
-        can be in a wait for this session.
+        Its sender can be in a wait for this session. A plain message does not count: it
+        needs no answer. With `owed`, a request or command from before the mark counts too.
         """
         row = self.db.execute(
             "SELECT 1 FROM deliveries d JOIN messages m ON m.id=d.message_id "
             "WHERE d.receiver_id=? AND d.observed=0 AND d.state='stored' "
-            "AND (d.id>? OR (? AND (m.expects_reply=1 OR m.type='command'))) "
+            "AND (m.expects_reply=1 OR m.type='command') AND (d.id>? OR ?) "
             "AND (m.in_reply_to IS NULL OR m.in_reply_to!=?) LIMIT 1",
             (endpoint_id, mark, 1 if owed else 0, request_id),
         ).fetchone()

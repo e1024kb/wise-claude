@@ -446,7 +446,8 @@ def wait_snapshot(run_dir: str, after: float) -> dict[str, Any]:
 # `status` without a run id lists at most this many ended runs. A machine can hold thousands.
 STATUS_LIMIT = 50
 STATUS_LIMIT_MAX = 1000
-STATUS_ENDED = frozenset(["completed", "cancelled", "failed"])
+# A failed run can be resumed and is never pruned, so the limit does not hide it.
+STATUS_ENDED = frozenset(["completed", "cancelled"])
 
 
 def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> RpcHandlerMap:

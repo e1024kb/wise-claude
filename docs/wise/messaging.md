@@ -94,9 +94,9 @@ A harness without hooks uses `wise_comm_read(wait_s=...)` between steps.
 ## Waits
 
 `wise_comm_request` waits for the reply. The wait ends early, with
-`interrupted: true`, when another message arrives for the session. A new
-request also ends at once when an unread request or command is stored for
-the session. Two sessions that ask each other therefore do not hold each
+`interrupted: true`, when a request or a command arrives for the session.
+A plain message does not end it. A new request also ends at once when an
+unread request or command is stored for the session. Two sessions that ask each other therefore do not hold each
 other until the deadline. Read the message, answer it, then wait more with
 `wise_comm_request(message_id=...)`.
 

@@ -428,8 +428,8 @@ class HubService:
                     **status,
                     "reply": None,
                     "interrupted": True,
-                    "next": "another message arrived for you before the reply. Read it with "
-                    "wise_comm_read and answer it if it needs an answer. Then call "
+                    "next": "a request or a command arrived for you before the reply, and its "
+                    "sender can wait for you. Read it with wise_comm_read and answer it. Then call "
                     "wise_comm_request with message_id to wait more.",
                 }
             await self._wait(endpoint, left, ctx)

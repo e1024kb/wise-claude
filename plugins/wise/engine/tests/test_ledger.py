@@ -1,3 +1,6 @@
+import os
+import shutil
+import time
 import json
 import re
 import subprocess
@@ -211,7 +214,21 @@ def test_prune_orphans_default_and_legacy(tmp_path):
     assert l.prune_runs(tmp_path / "missing", {}) == {"pruned": [], "failed": []}
     saved(tmp_path / "complete", "completed")
     (tmp_path / "orphan").mkdir()
+    # A new folder with no state can be a run that starts now.
+    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == []
+    old = time.time() - l.ORPHAN_MIN_AGE_S - 60
+    os.utime(tmp_path / "orphan", (old, old))
     assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == ["orphan"]
+    # A run folder with a git worktree stays: it can hold work that is not pushed.
+    for name, tree in (("held-a", "worktrees/PROJ-1"), ("held-b", "worktrees/unit/branch")):
+        saved(tmp_path / name, "completed")
+        l.update_run(tmp_path / name, {}, now="2000-01-01T00:00:00Z")
+        (tmp_path / name / tree).mkdir(parents=True)
+        (tmp_path / name / tree / ".git").write_text("gitdir: x\n")
+    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == []
+    assert (tmp_path / "held-a").is_dir() and (tmp_path / "held-b").is_dir()
+    shutil.rmtree(tmp_path / "held-a")
+    shutil.rmtree(tmp_path / "held-b")
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     (legacy / "state.yaml").write_text("status: failed\n")

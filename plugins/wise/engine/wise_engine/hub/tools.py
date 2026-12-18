@@ -130,8 +130,8 @@ COMM_TOOLS: list[dict[str, Any]] = [
         "Send a message that needs a reply, and wait for the reply up to wait_s seconds. When "
         "no reply came in that time, the result has reply: null; the reply then arrives in "
         "your context later, or call this tool again with message_id to wait more. The wait "
-        "also ends early (interrupted: true) when another message arrives for you: read it "
-        "first.",
+        "also ends early (interrupted: true) when a request or a command arrives for you: "
+        "answer it first.",
         {
             **_SEND,
             "message_id": {
