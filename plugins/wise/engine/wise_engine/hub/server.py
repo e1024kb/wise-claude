@@ -374,7 +374,7 @@ class HubService:
         endpoint = self._endpoint(params, ctx)
         self._wait_s(params)
         sent = self._publish(endpoint, params, expects_reply=True)
-        return await self._reply_wait(endpoint, sent["message_id"], params, ctx, sent)
+        return await self._reply_wait(endpoint, sent["message_id"], params, ctx, sent, owed=True)
 
     @staticmethod
     def _wait_s(params: dict[str, Any], default: float = 30) -> float:
@@ -395,9 +395,11 @@ class HubService:
         params: dict[str, Any],
         ctx: CallContext,
         sent: dict[str, Any],
+        owed: bool = False,
     ) -> dict[str, Any]:
         wait_s = self._wait_s(params)
         deadline = asyncio.get_running_loop().time() + wait_s
+        mark = self.hub.delivery_mark()
         while True:
             found = self.hub.reply_for(endpoint, message_id, params.get("receipt") is True)
             status = self.hub.status(endpoint, message_id)
@@ -419,6 +421,16 @@ class HubService:
                     if closed
                     else "the reply arrives in your context, or call wise_comm_request "
                     "with message_id to wait more",
+                }
+            if wait_s > 0 and self.hub.arrived_after(endpoint, mark, message_id, owed):
+                # Two sessions that wait for each other must not hold each other to the deadline.
+                return {
+                    **status,
+                    "reply": None,
+                    "interrupted": True,
+                    "next": "another message arrived for you before the reply. Read it with "
+                    "wise_comm_read and answer it if it needs an answer. Then call "
+                    "wise_comm_request with message_id to wait more.",
                 }
             await self._wait(endpoint, left, ctx)
 

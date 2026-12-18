@@ -285,6 +285,29 @@ def test_basic_execution(tmp_path, workflow, status):
     asyncio.run(scenario())
 
 
+def test_a_new_run_prunes_the_old_ended_runs_of_its_project(tmp_path):
+    async def scenario():
+        rig = Rig(tmp_path)
+        rig.executor.env["WISE_RUN_HISTORY_CAP"] = "2"
+        try:
+            ids = []
+            for _ in range(4):
+                run = await rig.conduct("single-agent")
+                await rig.status(run["run_id"], "completed", "failed")
+                ids.append(run["run_id"])
+            for _ in range(100):
+                left = {Path(d).name for d in rig.rt.list_run_dirs()}
+                if len(left) <= 2:
+                    break
+                await asyncio.sleep(0.05)
+            # The cap is 2, and the run that starts counts in it.
+            assert left == set(ids[2:]), left
+        finally:
+            await rig.close()
+
+    asyncio.run(scenario())
+
+
 def test_separate_worktree_runs_ordinary_workflow_on_new_branch(tmp_path):
     async def scenario():
         rig = Rig(tmp_path)

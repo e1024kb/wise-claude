@@ -36,9 +36,11 @@ def main(argv: list[str] | None = None) -> int:
         "profile-get",
         "supervise-config",
         "list-resumable-runs",
-        "prune-runs",
     ):
         commands.add_parser(name)
+    command = commands.add_parser("prune-runs")
+    command.add_argument("--all", action="store_true", help="every project, not only this one")
+    command.add_argument("--dry-run", action="store_true", help="list the runs, delete nothing")
     for name, arguments in (
         ("profile-set", ("level",)),
         ("session-path", ("session_id",)),
@@ -109,11 +111,22 @@ def main(argv: list[str] | None = None) -> int:
             for row in ledger.find_runs_by_session(root, args.session_id):
                 print(ledger.format_session_run_row(row))
         elif args.command == "prune-runs":
-            result = ledger.prune_runs(root)
-            for run_id in result["pruned"]:
-                print(f"PRUNED:{run_id}")
-            for failure in result["failed"]:
-                print(f"PRUNE-FAILED:{failure['run_id']}:{failure['reason']}", file=sys.stderr)
+            roots = [root]
+            if args.all:
+                roots = sorted(
+                    p for p in root.parent.iterdir() if p.is_dir() and not p.is_symlink()
+                )
+            word = "WOULD-PRUNE" if args.dry_run else "PRUNED"
+            for one in roots:
+                result = ledger.prune_runs(one, dry_run=args.dry_run)
+                prefix = f"{one.name}/" if args.all else ""
+                for run_id in result["pruned"]:
+                    print(f"{word}:{prefix}{run_id}")
+                for failure in result["failed"]:
+                    print(
+                        f"PRUNE-FAILED:{prefix}{failure['run_id']}:{failure['reason']}",
+                        file=sys.stderr,
+                    )
     return 0
 
 

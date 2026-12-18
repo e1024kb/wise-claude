@@ -91,6 +91,19 @@ A harness without hooks uses `wise_comm_read(wait_s=...)` between steps.
 | `show` | `true` | A session shows each message that it receives or sends as a marked block in its chat. A session reads this setting at its start. |
 | `global_allow` | `[]` | When not empty, only these global channels work. |
 
+## Waits
+
+`wise_comm_request` waits for the reply. The wait ends early, with
+`interrupted: true`, when another message arrives for the session. A new
+request also ends at once when an unread request or command is stored for
+the session. Two sessions that ask each other therefore do not hold each
+other until the deadline. Read the message, answer it, then wait more with
+`wise_comm_request(message_id=...)`.
+
+A reply to a session that ended or lost its connection returns a `next`
+line: the hub keeps the reply in case the session returns, and the sender
+does not wait for an answer.
+
 ## Use in the conductor and in workflows
 
 - `/wise-conductor` invites each child session (`wise_comm_invite`) when

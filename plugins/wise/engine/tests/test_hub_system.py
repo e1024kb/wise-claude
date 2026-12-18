@@ -225,6 +225,33 @@ async def test_publish_read_ack_and_receipt(cluster):
     assert status["receivers"][0]["state"] == "processed"
 
 
+async def test_a_request_wait_ends_when_another_message_arrives(cluster):
+    alpha = await cluster.session("alpha")
+    beta = await cluster.session("beta")
+    # Each session asks the other one. Neither wait runs to its deadline.
+    start = time.monotonic()
+    first = asyncio.create_task(alpha.call("request", to="session/beta", body="a?", wait_s=20))
+    await asyncio.sleep(0.2)
+    second = await beta.call("request", to="session/alpha", body="b?", wait_s=20)
+    assert second["reply"] is None and second["interrupted"] is True
+    assert "wise_comm_read" in second["next"]
+    got = await beta.call("read")
+    asked = [m for m in got["messages"] if m["body"] == "a?"][0]
+    await beta.call("reply", message_id=asked["message_id"], body="A")
+    interrupted = await first
+    assert time.monotonic() - start < 10
+    # The wait of alpha ended for the request of beta, or it got the reply.
+    if interrupted["reply"] is None:
+        assert interrupted["interrupted"] is True
+        again = await alpha.call("await_reply", message_id=interrupted["message_id"], wait_s=5)
+        assert again["reply"]["body"] == "A"
+    else:
+        assert interrupted["reply"]["body"] == "A"
+    # A message that was there before the wait does not end the wait again.
+    quiet = await beta.call("await_reply", message_id=second["message_id"], wait_s=0.3)
+    assert quiet["reply"] is None and "interrupted" not in quiet
+
+
 async def test_request_waits_for_the_reply(cluster):
     alpha = await cluster.session("alpha")
     beta = await cluster.session("beta")

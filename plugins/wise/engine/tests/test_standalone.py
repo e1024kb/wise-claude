@@ -109,8 +109,12 @@ def test_history_uses_v2_and_protects_legacy(invoke, tmp_path):
     assert "done" in call("list-runs", root).stdout
     assert json.loads(call("dump-state", root / "active/state.json").stdout)["run_id"] == "active"
     assert call("dump-state", legacy).returncode == 2
+    preview = call("prune-runs", "--dry-run", WISE_RUN_HISTORY_CAP="1")
+    assert preview.stdout == "WOULD-PRUNE:done\n" and (root / "done").is_dir()
+    everywhere = call("prune-runs", "--all", "--dry-run", WISE_RUN_HISTORY_CAP="1")
+    assert everywhere.stdout == f"WOULD-PRUNE:{root.name}/done\n"
     pruned = call("prune-runs", WISE_RUN_HISTORY_CAP="1")
-    assert pruned.stdout == "PRUNED:done\n"
+    assert pruned.stdout == "PRUNED:done\n" and not (root / "done").exists()
     assert legacy.read_text() == "status: running\n" and (root / "active").is_dir()
     retired = call("next-wave")
     assert retired.returncode == 2

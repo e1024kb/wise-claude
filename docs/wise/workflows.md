@@ -985,9 +985,12 @@ finish. It never forces the restart. `shutdown` with `when: now` is
 refused while runs are active unless `force: true` (CLI: `daemon stop
 --now --force`), so a concurrent client cannot kill a long epic run.
 
-Run history: each run prunes terminal runs in the same cwd beyond
-`WISE_RUN_HISTORY_CAP` (default 25), oldest by `last_activity_at`.
-Non-terminal runs are never pruned.
+Run history: each run that starts prunes terminal runs in the same cwd
+beyond `WISE_RUN_HISTORY_CAP` (default 25), oldest by `last_activity_at`.
+Non-terminal runs, failed runs and legacy runs are never pruned. To prune
+without a new run, use `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wise-helpers.py" prune-runs`:
+`--dry-run` lists the runs and deletes nothing, `--all` covers every
+project on this machine.
 
 ## Run directory
 
@@ -1247,7 +1250,7 @@ The tool schemas and descriptions are in `engine/wise_engine/mcp_server.py`.
 | `wise_run` | `workflow`, `cwd`, `answers`, `context`, `inputs` | `{run_id, status: running}`. Errors: `WORKFLOW_NOT_FOUND`, `WORKFLOW_INVALID {issues[]}`, `REQUIRES_MISSING {missing[]}`, `MISSING_ANSWERS {missing[], questions[]}`, `AUTH_REQUIRED {login_cmd}`. |
 | `wise_wait` | `run_id`, `after?`, `timeout_ms?` | `{events, status, gate?, done}`. Returns at once for `gated` and `paused`. |
 | `wise_answer` | `run_id`, `gate_id`, `value` | `{accepted}`; `GATE_STALE`. |
-| `wise_status` | `run_id?` | One `RunSummary` (`run_id, workflow, status, started_at, last_activity_at, completed_at?, cwd, gate?, children?, usage_total?`) or every run, newest activity first. |
+| `wise_status` | `run_id?` | One `RunSummary` (`run_id, workflow, status, started_at, last_activity_at, completed_at?, cwd, gate?, children?, usage_total?`) or, without `run_id`, the runs that still work or wait and the newest ended runs (`limit`, default 50, at most 1000), newest activity first. `cwd` keeps the runs of one project. |
 | `wise_cancel` | `run_id`, `reason?` | `{status: cancelled}`. |
 | `wise_nudge` | `run_id`, `step`, `message` | `{delivered}`. |
 | `wise_resume` | `run_id` | `{run_id, status}`. |

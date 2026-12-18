@@ -104,6 +104,10 @@ The count starts again when the session gets a prompt or uses a tool.
 A large message shows only its header. Read the body with
 `wise_comm_read(message_id=...)`.
 
+A request wait can end early with `interrupted: true`: another message
+arrived for you. Read it with `wise_comm_read` and answer it if it needs
+an answer. Then call `wise_comm_request(message_id=...)` to wait more.
+
 ## Show messages in the chat
 
 A tool result is collapsed in the chat, so the user does not see a message

@@ -252,11 +252,19 @@
     },
     {
       "name": "wise_status",
-      "description": "Run summaries, no step output: one RunSummary for run_id, or every known run without it, newest activity first. Cheapest daemon health check; DAEMON_UNAVAILABLE means /wise-init has not run.",
+      "description": "Run summaries, no step output: one RunSummary for run_id. Without it: the runs that still work or wait and the newest ended runs (limit, default 50), newest activity first; cwd keeps one project. Cheapest daemon health check; DAEMON_UNAVAILABLE means /wise-init has not run.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "run_id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "cwd": {
             "type": "string"
           }
         },

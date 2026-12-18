@@ -219,6 +219,29 @@ async def test_status_all_one_missing_and_lookup(daemon, client, root):
     assert domain_code(error.value) == "RUN_NOT_FOUND"
 
 
+async def test_status_limits_the_ended_runs_and_filters_a_project(daemon, client, root):
+    from wise_engine.paths import cwd_slug
+
+    def stamp(slug, status, at):
+        directory, run_id = make_run(root, slug)
+        state = read_state(directory)
+        state.update(status=status, last_activity_at=at)
+        write_state(directory, state)
+        return run_id
+
+    slug_a, slug_b = cwd_slug("/proj/a"), cwd_slug("/proj/b")
+    ended = [stamp(slug_a, "completed", f"2021-01-0{i + 1}T00:00:00Z") for i in range(3)]
+    failed_id = stamp(slug_a, "failed", "2020-06-01T00:00:00Z")
+    live_id = stamp(slug_b, "running", "2019-01-01T00:00:00Z")
+    assert len(await client.call("status", {})) == 5
+    # The limit counts ended runs, newest first. The old run that still works stays.
+    two = [row["run_id"] for row in await client.call("status", {"limit": 2})]
+    assert two == [ended[2], ended[1], live_id]
+    one_project = await client.call("status", {"cwd": "/proj/a", "limit": 1000})
+    assert {row["run_id"] for row in one_project} == {*ended, failed_id}
+    assert await client.call("status", {"cwd": "/proj/none"}) == []
+
+
 async def test_wait_timeout_events_gate_progress_disconnect(daemon, client, root):
     directory, run_id = make_run(root)
     after = 0

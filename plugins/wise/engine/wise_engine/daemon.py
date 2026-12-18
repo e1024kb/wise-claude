@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .ledger import append_event, read_events, read_state, reset_running, utc_now, write_state
-from .paths import wise_data_root
+from .paths import cwd_slug, wise_data_root
 from .protocol import (
     RPC_INVALID_PARAMS,
     RPC_INVALID_REQUEST,
@@ -443,6 +443,12 @@ def wait_snapshot(run_dir: str, after: float) -> dict[str, Any]:
     return result
 
 
+# `status` without a run id lists at most this many ended runs. A machine can hold thousands.
+STATUS_LIMIT = 50
+STATUS_LIMIT_MAX = 1000
+STATUS_ENDED = frozenset(["completed", "cancelled", "failed"])
+
+
 def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> RpcHandlerMap:
     tuning = tuning or {}
     poll_ms = tuning.get("poll_ms", WAIT_POLL_MS)
@@ -454,12 +460,27 @@ def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> 
             return summarize(
                 read_state(rt.require_run_dir(require_string(record, "run_id", "status")))
             )
+        limit = optional_number(record, "limit", "status")
+        limit = STATUS_LIMIT if limit is None else int(min(max(1, limit), STATUS_LIMIT_MAX))
+        directories = rt.list_run_dirs()
+        if "cwd" in record:
+            slug = str(Path(rt.paths.runs_root) / cwd_slug(require_string(record, "cwd", "status")))
+            directories = [d for d in directories if str(Path(d).parent) == slug]
         states = [
             summarize(state)
-            for directory in rt.list_run_dirs()
+            for directory in directories
             if (state := read_state_safe(directory)) is not None
         ]
-        return sorted(states, key=lambda state: state.get("last_activity_at", ""), reverse=True)
+        states.sort(key=lambda state: state.get("last_activity_at", ""), reverse=True)
+        # A run that still works or waits is always listed. The limit counts the ended runs.
+        kept, ended = [], 0
+        for state in states:
+            if state.get("status") in STATUS_ENDED:
+                ended += 1
+                if ended > limit:
+                    continue
+            kept.append(state)
+        return kept
 
     async def wait(params: Any, ctx: CallContext) -> Any:
         record = as_record(params, "wait")

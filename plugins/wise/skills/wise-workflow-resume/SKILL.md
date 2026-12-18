@@ -36,7 +36,7 @@ control before retrying. For `AUTH_REQUIRED`, print the selected provider's
 
 ## 1. Pick the run
 
-`wise_status` (no id) lists every run. Resumable: `paused`, `failed`.
+`wise_status` (no id) lists the runs that still work or wait and the newest 50 ended runs. Pass `cwd` for one project, or `limit` (at most 1000) for more. Resumable: `paused`, `failed`.
 `gated` runs are answered, not resumed. `running` runs are only
 followed.
 

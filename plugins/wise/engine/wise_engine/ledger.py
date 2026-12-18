@@ -355,7 +355,9 @@ def list_resumable_runs(runs_root: str | Path) -> list[Json]:
     return sorted(rows, key=lambda r: r["last_activity_at"], reverse=True)
 
 
-def prune_runs(runs_root: str | Path, env: Mapping[str, str] | None = None) -> Json:
+def prune_runs(
+    runs_root: str | Path, env: Mapping[str, str] | None = None, dry_run: bool = False
+) -> Json:
     result: Json = {"pruned": [], "failed": []}
     cap = env_positive_int("WISE_RUN_HISTORY_CAP", RUN_HISTORY_CAP_DEFAULT, env)
     root = Path(runs_root).resolve()
@@ -377,7 +379,9 @@ def prune_runs(runs_root: str | Path, env: Mapping[str, str] | None = None) -> J
         try:
             if not child.resolve().is_relative_to(root) or child.resolve() == root:
                 continue
-            if child.is_symlink():
+            if dry_run:
+                pass
+            elif child.is_symlink():
                 child.unlink()
             else:
                 shutil.rmtree(child)

@@ -39,7 +39,9 @@ is unavailable. Conductor host and child provider are independent.
 
 ## No argument
 
-`wise_status {}` returns `RunSummary[]`, newest activity first. Render
+`wise_status {}` returns `RunSummary[]`, newest activity first: the runs
+that still work or wait and the newest 50 ended runs. Pass `cwd` for one
+project or `limit` for more. Render
 one table: run id | workflow | status | started | cwd | children. The
 children column lists each live child as `<step> turn <n> <tool>`, or
 `-`. Empty list: `No engine runs yet.` If legacy history is requested,
