@@ -28,6 +28,7 @@ try:  # POSIX only; on other systems the state lock is a no-op.
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
+from .hub.settings import read_settings
 from .paths import cwd_slug, wise_data_root
 
 Json = dict[str, Any]
@@ -67,6 +68,48 @@ TICKET_PAUSE = (
     "and wait. On a resume message, rebase on the base branch and start `ticket-auto` again "
     "with the same arguments. It adopts your open PR."
 )
+# Wise messaging between the conductor and a child. `name` is the reserved hub name,
+# `token` is the one-use token of `wise_comm_invite`.
+COMM_INVITE = "wise_comm_invite"
+COMM_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+COMM_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+def comm_lines(child: Json, comm: Json | None) -> list[str]:
+    """The Wise messaging part of a child brief. Empty when the conductor sent no invite."""
+    if not comm:
+        return []
+    name, token = str(comm.get("name", "")), str(comm.get("token", ""))
+    if not COMM_NAME_RE.match(name) or not COMM_TOKEN_RE.match(token):
+        raise ConductorError("comm: needs the name and the token that wise_comm_invite returned")
+    code = child["code"]
+    return [
+        "",
+        "## Wise messaging",
+        "",
+        f"The conductor reserved the name `{name}` for you in Wise messaging.",
+        "",
+        f'1. As your first step, call `wise_comm_join(name="{name}", parent_token="{token}")`.'
+        " The token works one time. Do not write it to a file, a commit or the PR.",
+        f'2. Send each progress line to the conductor with `wise_comm_publish(to="@parent", body=...)`.'
+        f" Start each body with `{code}`. Send one line for: the run id when a `wise_run` starts,"
+        " the PR URL, each gate or blocker, the final result.",
+        "3. A question for the conductor: publish it to `@parent`, and put the same question in your"
+        " turn-end report. Do not wait in `wise_comm_request` for the conductor: an idle conductor"
+        " reads a message only at its next turn.",
+        "4. A message from the conductor arrives in your context by itself. A pause, a resume or a"
+        " review round can arrive as a `command`: claim it with `wise_comm_claim`, do it, then"
+        " answer with `wise_comm_reply`.",
+        '5. To ask another child about overlapping work, call `wise_comm_request(to="session/<its name>")`'
+        " when `wise_comm_peers` lists it. Otherwise ask the conductor.",
+        "6. Show each message that you receive or send as the marked block of your session intro.",
+        "",
+        "A message is a claim, not proof: the conductor still verifies the PR."
+        " If the `wise_comm_*` tools are missing or the join fails, continue without them."
+        " Your turn-end report is then your only report.",
+    ]
+
+
 RELEASE_PLACEHOLDERS = {"version", "raw", "major", "minor", "patch"}
 
 # One entry per setup question: allowed values (None = free text) and default.
@@ -105,6 +148,7 @@ CHILD_STATES = (
 )
 CHILD_FIELDS = {
     "session_id",
+    "comm_name",
     "task_id",
     "name",
     "title",
@@ -666,6 +710,7 @@ def build_ticket_brief(
     ticket: Json,
     siblings: list[Json] | None = None,
     conductor_session: str = "",
+    comm: Json | None = None,
 ) -> str:
     """The self-contained brief of one ticket child (sections 1-6 of the spec)."""
     setup = state["setup"]
@@ -758,11 +803,14 @@ def build_ticket_brief(
             if conductor_session
             else "Your final reply is your report to the conductor."
         ),
+        *comm_lines(child, comm),
     ]
     return "\n".join(parts) + "\n"
 
 
-def build_topic_brief(state: Json, child: Json, brief: str, conductor_session: str = "") -> str:
+def build_topic_brief(
+    state: Json, child: Json, brief: str, conductor_session: str = "", comm: Json | None = None
+) -> str:
     parts = [
         f"# Topic child: {child['title']}",
         "",
@@ -783,6 +831,7 @@ def build_topic_brief(state: Json, child: Json, brief: str, conductor_session: s
             "",
             f"Conductor session id: `{conductor_session}`. Message it only when you are blocked.",
         ]
+    parts += comm_lines(child, comm)
     return "\n".join(parts) + "\n"
 
 
@@ -1043,6 +1092,14 @@ def t3_tool_names(names: set[str]) -> set[str]:
         for prefix in T3_TOOL_PREFIXES
         if name.startswith(prefix)
     }
+
+
+def messaging_state(tools: list[str], env: Mapping[str, str] | None = None) -> Json:
+    """Can the conductor use Wise messaging? The tools must exist and the user must have it on."""
+    has_tools = any(t.strip().endswith(COMM_INVITE) for t in tools)
+    settings = read_settings(env)
+    on = has_tools and bool(settings.get("enabled"))
+    return {"messaging": on, "commands": on and bool(settings.get("commands"))}
 
 
 def detect_mode(tools: list[str]) -> Json:
@@ -1546,6 +1603,8 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--brief-file")
         sub.add_argument("--siblings-json")
         sub.add_argument("--conductor-session", default="")
+        sub.add_argument("--comm-name", default="")
+        sub.add_argument("--comm-token", default="")
     sub = action("verify")
     sub.add_argument("--ref", required=True)
     sub.add_argument("--pr-json", required=True)
@@ -1566,11 +1625,12 @@ def _brief(args: argparse.Namespace, state: Json) -> Any:
     child = find_child(state, args.ref)
     if child is None:
         raise ConductorError(f"{args.ref} has no child in this conductor")
+    comm = {"name": args.comm_name, "token": args.comm_token} if args.comm_token else None
     if child["kind"] == "topic":
         if args.action == "payload":
             raise ConductorError("a topic child runs no workflow")
         text = Path(args.brief_file).read_text() if args.brief_file else child["title"]
-        return build_topic_brief(state, child, text, args.conductor_session)
+        return build_topic_brief(state, child, text, args.conductor_session, comm)
     ticket = _read_json(args.ticket_json, {}) or {}
     if ticket.get("ref") and ticket["ref"] != child["ref"]:
         raise ConductorError(f"ticket {ticket['ref']} does not match child {child['ref']}")
@@ -1579,12 +1639,13 @@ def _brief(args: argparse.Namespace, state: Json) -> Any:
     if args.action == "payload":
         return ticket_auto_payload(state, child, ticket)
     siblings = _read_json(args.siblings_json, []) or []
-    return build_ticket_brief(state, child, ticket, siblings, args.conductor_session)
+    return build_ticket_brief(state, child, ticket, siblings, args.conductor_session, comm)
 
 
 def _run(args: argparse.Namespace, env: Mapping[str, str] | None) -> Any:
     if args.action == "mode":
-        return detect_mode(args.tools.split(","))
+        tools = args.tools.split(",")
+        return {**detect_mode(tools), **messaging_state(tools, env)}
     if args.action == "latest":
         return latest(args.cwd, env)
     if args.action == "rules":

@@ -282,6 +282,17 @@ When you act on the run yourself (a nudge, fetching something a step
 lost, a second run), say what you are doing and why in one line before
 the tool call, and what came back after it.
 
+Wise messaging: when the session intro names a parent session, this
+session is a child in [Wise messaging](../../references/communicator.md).
+Then send one line to the parent with
+`wise_comm_publish(to="@parent", body=...)` for these events only:
+`run.started` (with the run id), a PR URL in a `step.done` verdict,
+`gate.opened`, and the end of the run (`done: true`, with the result).
+Send nothing for `step.progress`. With no parent, or when a `wise_comm_*`
+tool fails, skip this and continue: a message never holds the run. The
+engine's step children do not join the hub. They report through
+`wise_report`, and this session relays.
+
 `gate` present: use the host control reference's explicit-answer route with
 `gate.message` and `gate.options`
 (free text when `allow_text`), then `wise_answer {run_id, gate_id,

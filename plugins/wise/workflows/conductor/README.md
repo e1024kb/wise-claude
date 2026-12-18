@@ -184,6 +184,36 @@ would merge, runs `gh pr ready` (draft PRs only) and ends the unit with
 the verdict `ready`. The worktree is kept. No merge guard can fire on a
 draft, and nothing is merged.
 
+## Wise messaging
+
+When the user turned on [Wise messaging](../../../../docs/wise/messaging.md)
+and the conductor session has the `wise_comm_*` tools, `conductor mode`
+reports `messaging: true`. The conductor then uses the message hub in
+every runtime mode:
+
+1. The conductor calls `wise_comm_invite` for each child and stores the
+   reserved name in the row (`comm_name`). `conductor brief --comm-name N
+   --comm-token T` adds the join step and the report rules to the brief.
+2. A child sends its run id, its PR URL, each blocker and its result to
+   `@parent` while it works. The conductor gets these lines in its
+   context, without a wait for the turn-end report.
+3. The conductor sends to `session/<comm_name>`, or to `@children` for
+   all children. With the `commands` setting on, a pause, a resume and a
+   review round go as a `command`, and the child's reply confirms it.
+4. A busy child reads a message when its tool call ends. An idle session
+   does not read a message by itself, so the conductor also sends one
+   line through the host route (session message, `t3_thread_send`). A
+   child never waits in a request for an idle conductor: it puts its
+   question in its turn-end report too.
+5. Each session shows the messages as marked blocks in its chat (the
+   `show` setting), so the user can follow the conversation.
+
+A message is a claim. The conductor still verifies each PR on GitHub. The
+conductor never changes the messaging settings. With `messaging: false`
+the conductor works as before, through the host route only. A headless
+engine child of `ticket-auto` does not join the hub: it reports through
+`wise_report`, and the session that conducts the run relays what matters.
+
 ## Claude Desktop behavior
 
 1. Detection at runtime: `conductor mode --tools <names>` reports
@@ -198,6 +228,8 @@ draft, and nothing is merged.
    never to a display name.
 5. Child to conductor: the child's turn-end report reaches the conductor
    on its own. A blocked child messages the conductor's session id.
+   With Wise messaging on, the child also sends each progress line to
+   `@parent` (see "Wise messaging" below).
 6. The conductor binds every child PR to its own session (`bind_pr`) as
    soon as the PR exists, so its PR panel lists every PR of the effort.
    The client sets the panel order. The status report gives the work

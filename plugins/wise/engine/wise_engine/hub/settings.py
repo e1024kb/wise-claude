@@ -15,6 +15,7 @@ DEFAULTS: dict[str, Any] = {
     "wake": False,
     "commands": False,
     "global": True,
+    "show": True,
     "global_allow": [],
 }
 

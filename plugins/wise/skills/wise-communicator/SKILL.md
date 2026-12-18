@@ -35,6 +35,9 @@ The command line of the hub is `bash "$HOME/.local/share/wise/bin/wise-engine" c
 (the installed launcher; `CLAUDE_PLUGIN_ROOT` is not set in the host shell).
 It is named `comm` below.
 
+If `comm` answers `unknown command`, the installed launcher is older than
+this plugin. Tell the user to run `/wise-init`, and stop.
+
 ## Step 1 - read the argument
 
 | Argument | Action |
@@ -71,6 +74,7 @@ messages from other sessions in its context. Only the user decides this.
 | `wake` | `false` | A message can start a new turn in an idle session. |
 | `commands` | `false` | A parent session can send a command to its own child. |
 | `global` | `true` | Sessions can use `global/...` channels across projects. |
+| `show` | `true` | Each session shows the messages that it receives and sends as marked blocks in its chat. |
 
 `wake` and `commands` let another session start work in a session with no
 user prompt. Before you set one of them to `true`, state that in one

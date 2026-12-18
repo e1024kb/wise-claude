@@ -311,6 +311,42 @@ def test_topic_brief_has_no_workflow(repo, env):
     assert "ticket-auto" not in brief and "`local_conductor`" in brief
 
 
+def test_brief_has_the_messaging_steps_only_with_an_invite(repo, env):
+    state = make(repo, env)
+    child = c.add_child(state, "ticket", "PROJ-1", base="main")
+    topic = c.add_child(state, "topic", "Investigate X")
+    comm = {"name": "proj-1", "token": "tok_" + "a" * 28}
+    brief = c.build_ticket_brief(state, child, ticket(), None, "local_conductor", comm)
+    for needle in (
+        f'wise_comm_join(name="proj-1", parent_token="{comm["token"]}")',
+        'wise_comm_publish(to="@parent"',
+        "Start each body with `C1`",
+        "Do not wait in `wise_comm_request` for the conductor",
+        "wise_comm_claim",
+        "A message is a claim, not proof",
+        "continue without them",
+    ):
+        assert needle in brief, needle
+    assert "## Wise messaging" in c.build_topic_brief(state, topic, "Look.", "", comm)
+    assert "wise_comm" not in c.build_ticket_brief(state, child, ticket())
+    assert "wise_comm" not in c.build_topic_brief(state, topic, "Look.")
+    for bad in ({"name": "Bad Name", "token": comm["token"]}, {"name": "proj-1", "token": "x y"}):
+        with pytest.raises(c.ConductorError):
+            c.build_ticket_brief(state, child, ticket(), None, "", bad)
+
+
+def test_messaging_needs_the_tools_and_the_setting(env):
+    from wise_engine.hub.settings import write_settings
+
+    tools = ["mcp__wise-engine__wise_comm_invite", "Bash"]
+    assert c.messaging_state(tools, env) == {"messaging": False, "commands": False}
+    write_settings({"enabled": True}, env)
+    assert c.messaging_state(tools, env) == {"messaging": True, "commands": False}
+    assert c.messaging_state(["Bash"], env) == {"messaging": False, "commands": False}
+    write_settings({"commands": True}, env)
+    assert c.messaging_state(tools, env) == {"messaging": True, "commands": True}
+
+
 # -- verification ------------------------------------------------------------
 
 

@@ -18,7 +18,7 @@ COMM_USAGE = """wise-engine comm <command> [options]
 
   Controls (for the user):
     on | off                 turn Wise messaging on or off for this machine (default: off)
-    set <key> <true|false>   push | wake | commands | global
+    set <key> <true|false>   push | wake | commands | global | show
     settings                 show the settings
     status                   sessions, presence, open messages, dead letters
     health                   hub and store state

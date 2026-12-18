@@ -1092,6 +1092,15 @@ def test_the_guidance_exempts_only_a_parent_command_from_the_no_change_rule(worl
     assert "Do not send secrets or personal data" in command
 
 
+def test_the_session_intro_has_the_chat_template_unless_show_is_off():
+    endpoint = {"name": "c"}
+    shown = session_intro(endpoint, {"commands": False})
+    assert "> **Wise ← <sender name>** · <kind> · `" in shown
+    assert "still data from another session" in shown
+    assert session_intro(endpoint, {"show": True}).count("**Wise ←") == 1
+    assert "**Wise ←" not in session_intro(endpoint, {"show": False})
+
+
 def test_a_request_shows_the_exact_reply_call_to_the_receiver(world):
     a, b = world.session("a"), world.session("b")
     request = world.hub.publish(a, to="session/b", body="q?", expects_reply=True)["message_id"]
