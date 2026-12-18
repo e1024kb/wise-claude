@@ -297,12 +297,13 @@ def test_a_new_run_prunes_the_old_ended_runs_of_its_project(tmp_path):
                 ids.append(run["run_id"])
             for _ in range(100):
                 left = {Path(d).name for d in rig.rt.list_run_dirs()}
-                if len(left) <= 3:
+                if ids[0] not in left and any("pruned" in line for line in rig.logs):
                     break
                 await asyncio.sleep(0.05)
-            # The cap is 2 ended runs. The run that started the prune is not counted.
-            assert left == set(ids[1:]), left
-            assert any("pruned 1" in line for line in rig.logs)
+            # The cap is 2 ended runs. The prune runs beside the last run, so that run is
+            # open (3 folders stay) or ended (2 folders stay) when the prune reads it.
+            assert ids[0] not in left and set(ids[2:]) <= left, left
+            assert any("pruned" in line for line in rig.logs)
         finally:
             await rig.close()
 

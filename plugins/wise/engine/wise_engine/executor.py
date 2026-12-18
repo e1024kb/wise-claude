@@ -1872,11 +1872,6 @@ class Executor:
                     completed_at=utc_now(),
                 )
         write_state(run_dir, state)
-        # Run history: keep the newest ended runs of this project (WISE_RUN_HISTORY_CAP).
-        # It runs beside the workflow, and a failure never stops the new run.
-        asyncio.get_running_loop().run_in_executor(
-            None, _prune_quietly, str(Path(run_dir).parent), self.env, self.rt.log
-        )
         legacy = answers.get("permissions")
         if legacy not in ("allowlist", "full"):
             legacy = definition.get("preflight", {}).get("permissions")
@@ -1893,6 +1888,12 @@ class Executor:
         if legacy is not None:
             run_context["permissions"] = legacy
         start_run(run_dir, run_context)
+        # Run history: keep the newest ended runs of this project (WISE_RUN_HISTORY_CAP).
+        # It runs beside the workflow, and a failure never stops the new run. The state of
+        # this run already has its inputs, so the prune keeps a run that they refer to.
+        asyncio.get_running_loop().run_in_executor(
+            None, _prune_quietly, str(Path(run_dir).parent), self.env, self.rt.log
+        )
         mode = control_mode_of(definition, answers)
         live = LiveRun(run_id, run_dir, definition, located["dir"], mode)
         self.lives[run_id] = live

@@ -468,7 +468,9 @@ def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> 
                 ) from None
         limit = optional_number(record, "limit", "status")
         limit = STATUS_LIMIT if limit is None else int(min(max(1, limit), STATUS_LIMIT_MAX))
-        wanted = require_string(record, "cwd", "status") if "cwd" in record else None
+        wanted = (
+            os.path.normpath(require_string(record, "cwd", "status")) if "cwd" in record else None
+        )
         slug = str(Path(rt.paths.runs_root) / cwd_slug(wanted)) if wanted else ""
         states = []
         for directory in rt.list_run_dirs():
@@ -476,8 +478,14 @@ def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> 
             if state is None:
                 continue
             # A run in its own worktree has that worktree as `cwd` and the project as `source_cwd`.
-            if wanted and str(Path(directory).parent) != slug:
-                if wanted not in (state.get("cwd"), state.get("source_cwd")):
+            if wanted:
+                # Two project paths can share one history folder, so the recorded paths decide.
+                recorded = [
+                    os.path.normpath(value)
+                    for value in (state.get("cwd"), state.get("source_cwd"))
+                    if isinstance(value, str) and value
+                ]
+                if wanted not in recorded and (recorded or str(Path(directory).parent) != slug):
                     continue
             states.append(summarize(state))
         states.sort(key=lambda state: state.get("last_activity_at", ""), reverse=True)

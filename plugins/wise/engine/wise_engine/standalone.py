@@ -113,8 +113,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "prune-runs":
             roots = [root]
             if args.all:
-                roots = sorted(
-                    p for p in root.parent.iterdir() if p.is_dir() and not p.is_symlink()
+                roots = (
+                    sorted(p for p in root.parent.iterdir() if p.is_dir() and not p.is_symlink())
+                    if root.parent.is_dir()
+                    else []
                 )
             word = "WOULD-PRUNE" if args.dry_run else "PRUNED"
             for one in roots:

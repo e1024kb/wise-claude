@@ -361,22 +361,18 @@ ORPHAN_MIN_AGE_S = 3600.0
 # session, a report or a later run can still read it.
 PRUNE_MIN_AGE_S_DEFAULT = 86400
 PRUNE_OFF = frozenset(["0", "off", "none", "false"])
-# Folders that hold step output only. The search for a git checkout does not enter them.
-_NO_CHECKOUT = frozenset(["logs", "node_modules", "plans", "context", "units"])
 
 
-def _holds_checkout(run_dir: Path, depth: int = 4) -> bool:
-    """True when a git checkout (a worktree or a clone) is in the run folder, up to `depth`."""
-    try:
-        for child in run_dir.iterdir():
-            if child.name == ".git":
-                return True
-            if depth > 1 and child.name not in _NO_CHECKOUT and child.is_dir():
-                if not child.is_symlink() and _holds_checkout(child, depth - 1):
-                    return True
-    except OSError:
-        return True
-    return False
+def _holds_checkout(run_dir: Path) -> bool:
+    """True when a git checkout (a worktree or a clone) is at any place in the run folder.
+
+    A folder that cannot be read counts as a checkout: the run then stays.
+    """
+    failed: list[OSError] = []
+    for _, folders, files in os.walk(run_dir, onerror=failed.append):
+        if ".git" in folders or ".git" in files:
+            return True
+    return bool(failed)
 
 
 def _is_young(run_dir: Path) -> bool:
@@ -438,14 +434,20 @@ def prune_runs(
         if not state_path(child).exists():
             # No state file: an orphan, but a new one can be a run that starts now.
             if not _is_young(child):
-                ended.append(("", child.name, child))
+                ended.append(("", "", child.name, child))
             continue
         state = _read_state_loose(child)
         if state is None or not _history_terminal(state.get("status")):
             continue
         last = _str(state, "last_activity_at") or _str(state, "started_at")
-        ended.append((last, child.name, child))
-    beyond = sorted(ended, reverse=True)[cap:]
+        # Two project paths can share one history folder (`/a/b` and `/a-b`). Each project
+        # keeps its own newest runs.
+        project = _str(state, "source_cwd") or _str(state, "cwd") or ""
+        ended.append((project, last, child.name, child))
+    beyond = []
+    for project in sorted({entry[0] for entry in ended}):
+        rows = sorted((entry[1:] for entry in ended if entry[0] == project), reverse=True)
+        beyond.extend(rows[cap:])
     open_texts = _open_run_texts(root.parent) if beyond else []
     for last, name, child in beyond:
         try:

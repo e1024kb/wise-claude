@@ -271,6 +271,19 @@ def test_prune_keeps_what_can_still_be_needed(tmp_path):
     assert l.prune_runs(root, cap)["pruned"] == ["01OLDRUN"]
     assert not gone.exists() and plan.is_dir() and broken.is_dir()
     assert all((root / f"held-{i}").is_dir() for i in range(3))
+    # A checkout deep in the run folder, also in a folder of step output.
+    deep = ended("01DEEPRUN")
+    (deep / "context" / "a" / "b" / "c" / "d" / ".git").mkdir(parents=True)
+    assert l.prune_runs(root, cap)["pruned"] == []
+    shutil.rmtree(deep)
+    # Two project paths with one history folder: each keeps its own newest runs.
+    for name, project in (("01PA", "/tmp/a/b"), ("01PB1", "/tmp/a-b"), ("01PB2", "/tmp/a-b")):
+        state = l.read_state(ended(name, f"2001-01-0{len(name)}T00:00:00Z"))
+        state["cwd"] = project
+        l.write_state(root / name, state)
+    assert l.prune_runs(root, cap, True)["pruned"] == ["01PB1"]
+    for name in ("01PA", "01PB1", "01PB2"):
+        shutil.rmtree(root / name)
     # The off value keeps all history.
     ended("older")
     assert l.prune_runs(root, {"WISE_RUN_HISTORY_CAP": "off"})["pruned"] == []
