@@ -399,17 +399,22 @@ With `messaging: true` and a row that has a `comm_name`:
    the host route, not through the hub.
 3. A pause, a resume or a review round asks the child to change
    something. With `commands: true`, send it as a command:
-   `wise_comm_request(to="session/<comm_name>", type="command", body=...)`.
+   `wise_comm_request(to="session/<comm_name>", type="command", wait_s=0, body=...)`.
+   `wait_s=0` returns the receipt at once. Do step 5 with that receipt,
+   then wait for the reply: `wise_comm_request(message_id=<the id>)`.
    The child claims it, does it and replies. With `commands: false`, send
    the whole text through the host route: a child does not make a change
    for a plain Wise message.
 4. Other text: send it with
    `wise_comm_publish(to="session/<comm_name>", body=...)`. Start the body
-   with the child code. Use `wise_comm_request` when you need the answer
-   in this turn and the child is `busy`. Use `@children` for one notice
-   to all children.
-5. `busy`: the child gets the message when its current tool call ends, so
-   do nothing more. Any other presence (`idle`, `stalled`,
+   with the child code. Use `wise_comm_request` with `wait_s=0`, then
+   step 5, then `wise_comm_request(message_id=<the id>)` when you need
+   the answer in this turn. Use `@children` for one notice to all
+   children.
+5. `busy`: a child in a harness with hooks (Claude Code) gets the
+   message when its current tool call ends, so do nothing more. A child
+   in a harness without hooks reads with `wise_comm_read`, as its brief
+   says. Any other presence (`idle`, `stalled`,
    `unreachable`): the child does not read the message by itself. Then
    also send one line through the host route: "Read your Wise messages
    and act on them." The host route starts the child's turn, and the
@@ -425,9 +430,14 @@ holds a new `taskId`, record it. In fallback, message the agent by its
 name. With `messaging: false`, or for a row with no `comm_name`, send the
 whole text through the host route.
 
-If a `wise_comm_*` tool returns an error (not healthy, `PAUSED`,
-`NO_PARENT`, `NOT_ALLOWED`, `NO_RECEIVERS`, an unknown name), send the
-whole text through the host route and continue. A conductor that started
+If a `wise_comm_*` tool refuses a message (not healthy, `PAUSED`,
+`NO_PARENT`, `NOT_ALLOWED`, `NO_RECEIVERS`, an unknown name), the hub did
+not store it: send the whole text through the host route and continue.
+WARNING: A timeout is not a refusal. The hub can hold the message, and a
+second copy through the host route makes the child do the work two
+times. After a timeout, call `wise_comm_request(message_id=<the id>)`
+again, or read the state with `wise_comm_status`. Use the host route
+only when the hub does not hold the message. A conductor that started
 again has a new address: its earlier children then do not reach it as
 `@parent`, and their turn-end reports are their reports.
 

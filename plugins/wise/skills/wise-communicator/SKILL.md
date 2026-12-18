@@ -36,7 +36,7 @@ The command line of the hub is `bash "$HOME/.local/share/wise/bin/wise-engine" c
 It is named `comm` below.
 
 If `comm` answers `unknown command`, the installed launcher is older than
-this plugin. Tell the user to run `/wise-init`, and stop.
+this plugin. Tell the user to run `/wise:wise-init`, and stop.
 
 ## Step 1 - read the argument
 

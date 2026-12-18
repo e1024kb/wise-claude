@@ -97,7 +97,9 @@ def comm_lines(child: Json, comm: Json | None) -> list[str]:
         "3. A question for the conductor: publish it to `@parent`, and put the same question in your"
         " turn-end report. Do not wait in `wise_comm_request` for the conductor: an idle conductor"
         " reads a message only at its next turn.",
-        "4. A message from the conductor arrives in your context by itself. A pause, a resume or a"
+        "4. A message from the conductor arrives in your context by itself. If your session start"
+        " showed no `[Wise messaging]` text, your harness has no hooks: then call `wise_comm_read`"
+        " after each step of your work. A pause, a resume or a"
         " review round can arrive as a `command`: claim it with `wise_comm_claim`, do it, then"
         " answer with `wise_comm_reply`.",
         '5. To ask another child about overlapping work, call `wise_comm_request(to="session/<its name>", body=...)`'

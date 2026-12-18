@@ -196,8 +196,10 @@ reports `messaging: true`. It needs the `push` setting too, and no
    reserved name in the row (`comm_name`). `conductor brief --comm-name N
    --comm-token T` adds the join step and the report rules to the brief.
 2. A child sends its run id, its PR URL, each blocker and its result to
-   `@parent` while it works. The conductor gets these lines in its
-   context, without a wait for the turn-end report.
+   `@parent` while it works. A conductor that is in a turn gets these
+   lines in its context at once. An idle conductor gets them at its next
+   turn (`wake` is off by default): a tracker line, a user message or the
+   child's turn-end report starts that turn.
 3. The conductor sends to `session/<comm_name>`, or to `@children` for
    all children. With the `commands` setting on, a pause, a resume and a
    review round go as a `command`, and the child's reply confirms it.
