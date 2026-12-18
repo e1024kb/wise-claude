@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from .clock import Clock
-from .render import INTRO, OWED_REPLY, need_text, render_event, render_item
+from .render import INTRO, OWED_COMMAND, OWED_REPLY, need_text, render_event, render_item
 from .settings import DEFAULTS
 
 SCHEMA = 1
@@ -1083,13 +1083,16 @@ class Hub:
             return []
         marks = ",".join("?" * len(receivers))
         rows = self.db.execute(
-            "SELECT m.id, m.sender_name FROM deliveries d JOIN messages m ON m.id=d.message_id "
+            "SELECT m.id, m.sender_name, m.type, d.state FROM deliveries d "
+            "JOIN messages m ON m.id=d.message_id "
             "WHERE d.receiver_id=? AND d.observed=0 AND d.replied=0 AND m.expects_reply=1 "
             f"AND d.state IN ('delivered','claimed') AND m.sender_id IN ({marks}) ORDER BY d.id",
             (endpoint_id, *receivers),
         ).fetchall()
         return [
-            OWED_REPLY.replace("{id}", row["id"]).replace("{name}", row["sender_name"])
+            (OWED_COMMAND if row["type"] == "command" and row["state"] != "claimed" else OWED_REPLY)
+            .replace("{id}", row["id"])
+            .replace("{name}", row["sender_name"])
             for row in rows[:5]
         ]
 

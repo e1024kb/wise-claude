@@ -38,6 +38,11 @@ OWED_REPLY = (
     "This message does not answer request {id} from {name}. {name} still waits for "
     'wise_comm_reply(message_id="{id}", body=...).'
 )
+OWED_COMMAND = (
+    "This message does not answer command {id} from {name}. Call "
+    'wise_comm_claim(message_id="{id}") first. If the claim succeeds, do the work, then call '
+    'wise_comm_reply(message_id="{id}", body=...). {name} still waits for that reply.'
+)
 
 
 def need_text(needs: str, message_id: str) -> str | None:

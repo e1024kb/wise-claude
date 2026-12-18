@@ -1123,6 +1123,24 @@ def test_a_plain_message_to_a_waiting_requester_names_the_open_request(world):
     assert "owed_reply" not in world.hub.publish(b, to="session/a", body="later")
 
 
+def test_a_plain_message_for_an_unclaimed_command_request_names_the_claim_first(world):
+    parent = world.session("p")
+    child = world.child(parent, "c")
+    command = world.hub.publish(
+        parent, to="session/c", type="command", body="do it", expects_reply=True
+    )["message_id"]
+    world.hub.fetch(child)
+    claim = f'wise_comm_claim(message_id="{command}") first'
+    reply = f'wise_comm_reply(message_id="{command}", body=...)'
+
+    before = world.hub.publish(child, to="@parent", body="done")["owed_reply"][0]
+    assert claim in before and before.index(claim) < before.index(reply)
+
+    world.hub.claim(child, command)
+    after = world.hub.publish(child, to="@parent", body="done")["owed_reply"][0]
+    assert "wise_comm_claim" not in after and reply in after
+
+
 def test_a_stored_command_cannot_be_claimed_after_the_user_turns_commands_off(world):
     parent = world.session("p")
     child = world.child(parent, "c")
