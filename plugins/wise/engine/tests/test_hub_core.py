@@ -1092,6 +1092,37 @@ def test_the_guidance_exempts_only_a_parent_command_from_the_no_change_rule(worl
     assert "Do not send secrets or personal data" in command
 
 
+def test_a_request_shows_the_exact_reply_call_to_the_receiver(world):
+    a, b = world.session("a"), world.session("b")
+    request = world.hub.publish(a, to="session/b", body="q?", expects_reply=True)["message_id"]
+    call = f'wise_comm_reply(message_id="{request}", body=...)'
+    hook = render("b", world.hub.fetch(b, peek=True))
+    assert call in hook and "wise_comm_publish does not answer a request" in hook
+    item = world.hub.fetch(b)["messages"][0]
+    assert item["needs"] == "reply" and call in item["next"]
+
+    plain = world.hub.publish(a, to="session/b", body="fyi")["message_id"]
+    assert "next" not in world.hub.fetch(b, message_id=plain)["messages"][0]
+
+
+def test_a_plain_message_to_a_waiting_requester_names_the_open_request(world):
+    a, b = world.session("a"), world.session("b")
+    world.session("c")
+    request = world.hub.publish(a, to="session/b", body="q?", expects_reply=True)["message_id"]
+    assert "owed_reply" not in world.hub.publish(b, to="session/a", body="early")
+    world.hub.fetch(b)
+
+    assert "owed_reply" not in world.hub.publish(b, to="session/c", body="other")
+    wrong = world.hub.publish(b, to="session/a", body="the answer")
+    assert len(wrong["owed_reply"]) == 1
+    assert f'wise_comm_reply(message_id="{request}", body=...)' in wrong["owed_reply"][0]
+    assert world.hub.request_state(request) == "open"
+
+    right = world.hub.publish(b, in_reply_to=request, body="the answer")
+    assert "owed_reply" not in right and world.hub.request_state(request) == "answered"
+    assert "owed_reply" not in world.hub.publish(b, to="session/a", body="later")
+
+
 def test_a_stored_command_cannot_be_claimed_after_the_user_turns_commands_off(world):
     parent = world.session("p")
     child = world.child(parent, "c")

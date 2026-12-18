@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from .clock import Clock
-from .render import INTRO, render_event, render_item
+from .render import INTRO, OWED_REPLY, need_text, render_event, render_item
 from .settings import DEFAULTS
 
 SCHEMA = 1
@@ -1067,7 +1067,31 @@ class Hub:
             warning = secret_warning(body)
             if warning:
                 result["warning"] = warning
+            if original is None:
+                owed = self._owed_replies(endpoint_id, [r for r in receivers if r])
+                if owed:
+                    result["owed_reply"] = owed
             return result
+
+    def _owed_replies(self, endpoint_id: str, receivers: list[str]) -> list[str]:
+        """Name each open request from a receiver that this sender did not answer.
+
+        A session that answers a request with a plain message leaves the requester without
+        its reply. The receipt says so at once, with the call that answers the request.
+        """
+        if not receivers:
+            return []
+        marks = ",".join("?" * len(receivers))
+        rows = self.db.execute(
+            "SELECT m.id, m.sender_name FROM deliveries d JOIN messages m ON m.id=d.message_id "
+            "WHERE d.receiver_id=? AND d.observed=0 AND d.replied=0 AND m.expects_reply=1 "
+            f"AND d.state IN ('delivered','claimed') AND m.sender_id IN ({marks}) ORDER BY d.id",
+            (endpoint_id, *receivers),
+        ).fetchall()
+        return [
+            OWED_REPLY.replace("{id}", row["id"]).replace("{name}", row["sender_name"])
+            for row in rows[:5]
+        ]
 
     def _reply_target(
         self, endpoint_id: str, message_id: str, epoch: int | None = None
@@ -1222,6 +1246,9 @@ class Hub:
             if message["body"] is not None:
                 item["preview"] = message["body"][:200]
         item["needs"] = self._needs(delivery, message)
+        step = need_text(item["needs"], message["id"])
+        if step:
+            item["next"] = step
         return item
 
     @staticmethod
