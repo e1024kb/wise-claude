@@ -285,6 +285,31 @@ def test_basic_execution(tmp_path, workflow, status):
     asyncio.run(scenario())
 
 
+def test_a_new_run_prunes_the_old_ended_runs_of_its_project(tmp_path):
+    async def scenario():
+        rig = Rig(tmp_path)
+        rig.executor.env.update(WISE_RUN_HISTORY_CAP="2", WISE_RUN_HISTORY_MIN_AGE_S="0")
+        try:
+            ids = []
+            for _ in range(4):
+                run = await rig.conduct("single-agent")
+                await rig.status(run["run_id"], "completed", "failed")
+                ids.append(run["run_id"])
+            for _ in range(100):
+                left = {Path(d).name for d in rig.rt.list_run_dirs()}
+                if ids[0] not in left and any("pruned" in line for line in rig.logs):
+                    break
+                await asyncio.sleep(0.05)
+            # The cap is 2 ended runs. The prune runs beside the last run, so that run is
+            # open (3 folders stay) or ended (2 folders stay) when the prune reads it.
+            assert ids[0] not in left and set(ids[2:]) <= left, left
+            assert any("pruned" in line for line in rig.logs)
+        finally:
+            await rig.close()
+
+    asyncio.run(scenario())
+
+
 def test_separate_worktree_runs_ordinary_workflow_on_new_branch(tmp_path):
     async def scenario():
         rig = Rig(tmp_path)

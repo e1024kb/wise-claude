@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .ledger import append_event, read_events, read_state, reset_running, utc_now, write_state
-from .paths import wise_data_root
+from .paths import cwd_slug, wise_data_root
 from .protocol import (
     RPC_INVALID_PARAMS,
     RPC_INVALID_REQUEST,
@@ -443,6 +443,13 @@ def wait_snapshot(run_dir: str, after: float) -> dict[str, Any]:
     return result
 
 
+# `status` without a run id lists at most this many ended runs. A machine can hold thousands.
+STATUS_LIMIT = 50
+STATUS_LIMIT_MAX = 1000
+# A failed run can be resumed and is never pruned, so the limit does not hide it.
+STATUS_ENDED = frozenset(["completed", "cancelled"])
+
+
 def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> RpcHandlerMap:
     tuning = tuning or {}
     poll_ms = tuning.get("poll_ms", WAIT_POLL_MS)
@@ -451,15 +458,46 @@ def ledger_handlers(rt: DaemonRuntime, tuning: dict[str, Any] | None = None) -> 
     def status(params: Any, _: CallContext) -> Any:
         record = {} if params is UNDEFINED else as_record(params, "status")
         if "run_id" in record:
-            return summarize(
-                read_state(rt.require_run_dir(require_string(record, "run_id", "status")))
-            )
-        states = [
-            summarize(state)
-            for directory in rt.list_run_dirs()
-            if (state := read_state_safe(directory)) is not None
-        ]
-        return sorted(states, key=lambda state: state.get("last_activity_at", ""), reverse=True)
+            run_id = require_string(record, "run_id", "status")
+            try:
+                return summarize(read_state(rt.require_run_dir(run_id)))
+            except FileNotFoundError:
+                # The run history prune removed it between the lookup and the read.
+                raise domain_error(
+                    "RUN_NOT_FOUND", f"no such run: {run_id}", {"run_id": run_id}
+                ) from None
+        limit = optional_number(record, "limit", "status")
+        limit = STATUS_LIMIT if limit is None else int(min(max(1, limit), STATUS_LIMIT_MAX))
+        wanted = (
+            os.path.normpath(require_string(record, "cwd", "status")) if "cwd" in record else None
+        )
+        slug = str(Path(rt.paths.runs_root) / cwd_slug(wanted)) if wanted else ""
+        states = []
+        for directory in rt.list_run_dirs():
+            state = read_state_safe(directory)
+            if state is None:
+                continue
+            # A run in its own worktree has that worktree as `cwd` and the project as `source_cwd`.
+            if wanted:
+                # Two project paths can share one history folder, so the recorded paths decide.
+                recorded = [
+                    os.path.normpath(value)
+                    for value in (state.get("cwd"), state.get("source_cwd"))
+                    if isinstance(value, str) and value
+                ]
+                if wanted not in recorded and (recorded or str(Path(directory).parent) != slug):
+                    continue
+            states.append(summarize(state))
+        states.sort(key=lambda state: state.get("last_activity_at", ""), reverse=True)
+        # A run that still works or waits is always listed. The limit counts the ended runs.
+        kept, ended = [], 0
+        for state in states:
+            if state.get("status") in STATUS_ENDED:
+                ended += 1
+                if ended > limit:
+                    continue
+            kept.append(state)
+        return kept
 
     async def wait(params: Any, ctx: CallContext) -> Any:
         record = as_record(params, "wait")

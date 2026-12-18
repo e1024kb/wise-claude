@@ -225,6 +225,42 @@ async def test_publish_read_ack_and_receipt(cluster):
     assert status["receivers"][0]["state"] == "processed"
 
 
+async def test_a_request_wait_ends_when_another_message_arrives(cluster):
+    alpha = await cluster.session("alpha")
+    beta = await cluster.session("beta")
+    # Each session asks the other one. Neither wait runs to its deadline.
+    start = time.monotonic()
+    first = asyncio.create_task(alpha.call("request", to="session/beta", body="a?", wait_s=20))
+    await asyncio.sleep(0.2)
+    second = await beta.call("request", to="session/alpha", body="b?", wait_s=20)
+    assert second["reply"] is None and second["interrupted"] is True
+    assert "wise_comm_read" in second["next"]
+    # The request of beta arrived in the middle of the wait of alpha, and ended it.
+    interrupted = await first
+    assert interrupted["reply"] is None and interrupted["interrupted"] is True
+    assert time.monotonic() - start < 10
+    got = await beta.call("read")
+    asked = [m for m in got["messages"] if m["body"] == "a?"][0]
+    await beta.call("reply", message_id=asked["message_id"], body="A")
+    again = await alpha.call("await_reply", message_id=interrupted["message_id"], wait_s=5)
+    assert again["reply"]["body"] == "A"
+    # A new request of alpha ends at once while the request of beta is unread.
+    owed = await alpha.call("request", to="session/beta", body="c0?", wait_s=5)
+    assert owed["interrupted"] is True
+    for item in (await alpha.call("read"))["messages"]:
+        if item["body"] == "b?":
+            await alpha.call("reply", message_id=item["message_id"], body="B")
+    # A plain message needs no answer, so it does not end a wait.
+    waiting = asyncio.create_task(alpha.call("request", to="session/beta", body="c?", wait_s=1.0))
+    await asyncio.sleep(0.2)
+    await beta.call("publish", to="session/alpha", body="progress line")
+    plain = await waiting
+    assert plain["reply"] is None and "interrupted" not in plain
+    # The wait of beta now gets the reply of alpha.
+    done = await beta.call("await_reply", message_id=second["message_id"], wait_s=2)
+    assert done["reply"]["body"] == "B"
+
+
 async def test_request_waits_for_the_reply(cluster):
     alpha = await cluster.session("alpha")
     beta = await cluster.session("beta")

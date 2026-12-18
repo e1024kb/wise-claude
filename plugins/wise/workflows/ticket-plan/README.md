@@ -339,7 +339,9 @@ defaults auto current auto now main`.
 | `index_path` / `planned` / `blocked` / `failed` / `skipped` | `epic-index` | The epic index and its counts. |
 
 The plan file lives at `<run-dir>/plans/PLAN-<ref>.md` (beside
-`state.json`, off the project tree), so it persists with the run and
+`state.json`, off the project tree), so it persists with the run (the
+run history prune keeps a plan run that a run which is not ended refers
+to, and removes other old ended runs beyond `WISE_RUN_HISTORY_CAP`) and
 never lands in the feature branch — and, when the gap analysis found
 gaps, `BLUEPRINT-<ref>.md` sits beside it as the question / decision
 record. `/wise-workflow-status <run-ulid>` shows `plan_path`.

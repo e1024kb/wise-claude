@@ -109,8 +109,22 @@ def test_history_uses_v2_and_protects_legacy(invoke, tmp_path):
     assert "done" in call("list-runs", root).stdout
     assert json.loads(call("dump-state", root / "active/state.json").stdout)["run_id"] == "active"
     assert call("dump-state", legacy).returncode == 2
+    # The newest ended run stays. An old one beyond the cap goes.
+    assert call("prune-runs", "--dry-run", WISE_RUN_HISTORY_CAP="1").stdout == ""
+    older = root / "older"
+    older.mkdir()
+    (older / "state.json").write_text(
+        json.dumps(
+            dict(run_id="older", status="completed", last_activity_at="2000-01-01T00:00:00Z")
+        )
+    )
+    preview = call("prune-runs", "--dry-run", WISE_RUN_HISTORY_CAP="1")
+    assert preview.stdout == "WOULD-PRUNE:older\n" and older.is_dir()
+    everywhere = call("prune-runs", "--all", "--dry-run", WISE_RUN_HISTORY_CAP="1")
+    assert everywhere.stdout == f"WOULD-PRUNE:{root.name}/older\n"
+    assert call("prune-runs", WISE_RUN_HISTORY_CAP="off").stdout == ""
     pruned = call("prune-runs", WISE_RUN_HISTORY_CAP="1")
-    assert pruned.stdout == "PRUNED:done\n"
+    assert pruned.stdout == "PRUNED:older\n" and not older.exists() and (root / "done").is_dir()
     assert legacy.read_text() == "status: running\n" and (root / "active").is_dir()
     retired = call("next-wave")
     assert retired.returncode == 2

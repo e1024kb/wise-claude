@@ -975,6 +975,7 @@ class Hub:
             original: sqlite3.Row | None = None
             reply_delivery: sqlite3.Row | None = None
             late = False
+            requester_away = False
             if in_reply_to is not None:
                 original, reply_delivery, late = self._reply_target(endpoint_id, in_reply_to, epoch)
                 to = f"session/{original['sender_name']}"
@@ -999,6 +1000,7 @@ class Hub:
                     self._keep()
                     raise HubError("REQUESTER_GONE", "the requester is gone; the request is closed")
                 receivers = [requester["id"]]
+                requester_away = self.presence(requester) == "unreachable"
             else:
                 receivers, observers, group_key, channel = self._route(sender, to, type)
                 if expects_reply and not receivers:
@@ -1064,6 +1066,11 @@ class Hub:
             result = self._status(message_id)
             if late:
                 result["late"] = True
+            if requester_away:
+                result["next"] = (
+                    "The requester's session ended or lost its connection. The hub keeps this "
+                    "reply in case the session returns. Do not wait for an answer to it."
+                )
             warning = secret_warning(body)
             if warning:
                 result["warning"] = warning
@@ -1724,6 +1731,28 @@ class Hub:
             return None
         found = self.fetch(endpoint_id, message_id=row["id"], receipt=receipt)
         return found if found["messages"] else None
+
+    def delivery_mark(self) -> int:
+        """The newest delivery id. A wait uses it to see what arrives later."""
+        row = self.db.execute("SELECT COALESCE(MAX(id), 0) AS mark FROM deliveries").fetchone()
+        return int(row["mark"])
+
+    def arrived_after(
+        self, endpoint_id: str, mark: int, request_id: str, owed: bool = False
+    ) -> bool:
+        """True when an unread request or command arrived after `mark`.
+
+        Its sender can be in a wait for this session. A plain message does not count: it
+        needs no answer. With `owed`, a request or command from before the mark counts too.
+        """
+        row = self.db.execute(
+            "SELECT 1 FROM deliveries d JOIN messages m ON m.id=d.message_id "
+            "WHERE d.receiver_id=? AND d.observed=0 AND d.state='stored' "
+            "AND (m.expects_reply=1 OR m.type='command') AND (d.id>? OR ?) "
+            "AND (m.in_reply_to IS NULL OR m.in_reply_to!=?) LIMIT 1",
+            (endpoint_id, mark, 1 if owed else 0, request_id),
+        ).fetchone()
+        return row is not None
 
     def request_state(self, message_id: str) -> str | None:
         row = self.db.execute(

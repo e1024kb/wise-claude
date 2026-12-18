@@ -1,3 +1,6 @@
+import os
+import shutil
+import time
 import json
 import re
 import subprocess
@@ -188,10 +191,11 @@ def test_listing_and_sessions(tmp_path):
     "status,protected,terminal,cap,deleted",
     [
         ("running", 3, 0, 2, 0),
-        ("running", 3, 3, 2, 3),
-        ("paused", 2, 3, 4, 1),
+        # Runs that are not ended do not use the cap: the newest `cap` ended runs stay.
+        ("running", 3, 3, 2, 1),
+        ("paused", 2, 3, 4, 0),
         ("failed", 3, 0, 2, 0),
-        ("failed", 3, 3, 2, 3),
+        ("failed", 30, 3, 2, 1),
         ("running", 0, 2, 25, 0),
     ],
 )
@@ -211,16 +215,79 @@ def test_prune_orphans_default_and_legacy(tmp_path):
     assert l.prune_runs(tmp_path / "missing", {}) == {"pruned": [], "failed": []}
     saved(tmp_path / "complete", "completed")
     (tmp_path / "orphan").mkdir()
+    # A new folder with no state can be a run that starts now.
+    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == []
+    old = time.time() - l.ORPHAN_MIN_AGE_S - 60
+    os.utime(tmp_path / "orphan", (old, old))
     assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == ["orphan"]
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     (legacy / "state.yaml").write_text("status: failed\n")
-    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == ["complete"]
+    # A legacy run is never pruned and does not use the cap.
+    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == []
     assert (legacy / "state.yaml").read_text() == "status: failed\n"
+    shutil.rmtree(tmp_path / "complete")
     for i in range(26):
         saved(tmp_path / f"run-{i:02}", "completed")
         l.update_run(tmp_path / f"run-{i:02}", {}, now=f"2026-01-01T00:00:{i:02}Z")
-    assert l.prune_runs(tmp_path, {})["pruned"] == ["run-01", "run-00"]
+    assert l.prune_runs(tmp_path, {})["pruned"] == ["run-00"]
+
+
+def test_prune_keeps_what_can_still_be_needed(tmp_path):
+    root = tmp_path / "runs" / "proj"
+    cap = {"WISE_RUN_HISTORY_CAP": "1"}
+
+    def ended(name, at="2000-01-01T00:00:00Z"):
+        saved(root / name, "completed")
+        l.update_run(root / name, {}, now=at)
+        return root / name
+
+    ended("newest", "2999-01-01T00:00:00Z")
+    # A run that ended a moment ago: its parent session can still read it.
+    ended("fresh", l.utc_now())
+    assert l.prune_runs(root, cap)["pruned"] == []
+    assert l.prune_runs(root, {**cap, "WISE_RUN_HISTORY_MIN_AGE_S": "0"}, True)["pruned"] == [
+        "fresh"
+    ]
+    shutil.rmtree(root / "fresh")
+    # A checkout at any place in the run folder (a review tree, a clone).
+    for index, place in enumerate(("review/tree", "spa-clone", "worktrees/a/b")):
+        held = ended(f"held-{index}")
+        (held / place).mkdir(parents=True)
+        (held / place / ".git").write_text("gitdir: x\n")
+    # A state file that cannot be read is not an orphan.
+    broken = root / "broken"
+    broken.mkdir()
+    (broken / "state.json").write_text("{not json")
+    old = time.time() - l.ORPHAN_MIN_AGE_S - 60
+    os.utime(broken, (old, old))
+    # A run in another project that is not ended refers to the plan of this run.
+    plan = ended("planrun")
+    other = saved(tmp_path / "runs" / "other" / "waiting", "failed")
+    state = l.read_state(other)
+    state["inputs"] = {"plan_path": str(plan / "plans" / "PLAN-1.md")}
+    l.write_state(other, state)
+    gone = ended("01OLDRUN")
+    assert l.prune_runs(root, cap)["pruned"] == ["01OLDRUN"]
+    assert not gone.exists() and plan.is_dir() and broken.is_dir()
+    assert all((root / f"held-{i}").is_dir() for i in range(3))
+    # A checkout deep in the run folder, also in a folder of step output.
+    deep = ended("01DEEPRUN")
+    (deep / "context" / "a" / "b" / "c" / "d" / ".git").mkdir(parents=True)
+    assert l.prune_runs(root, cap)["pruned"] == []
+    shutil.rmtree(deep)
+    # Two project paths with one history folder: each keeps its own newest runs.
+    for name, project in (("01PA", "/tmp/a/b"), ("01PB1", "/tmp/a-b"), ("01PB2", "/tmp/a-b")):
+        state = l.read_state(ended(name, f"2001-01-0{len(name)}T00:00:00Z"))
+        state["cwd"] = project
+        l.write_state(root / name, state)
+    assert l.prune_runs(root, cap, True)["pruned"] == ["01PB1"]
+    for name in ("01PA", "01PB1", "01PB2"):
+        shutil.rmtree(root / name)
+    # The off value keeps all history.
+    ended("older")
+    assert l.prune_runs(root, {"WISE_RUN_HISTORY_CAP": "off"})["pruned"] == []
+    assert l.prune_runs(root, {"WISE_RUN_HISTORY_CAP": "0"})["pruned"] == []
 
 
 def test_prune_external_symlink(tmp_path):
@@ -442,7 +509,7 @@ def test_malformed_state_fields_do_not_break_history(tmp_path):
     assert l.list_resumable_runs(tmp_path)[0]["status"] == "initializing"
     assert l.find_runs_by_session(tmp_path, "s")[0]["last_activity_at"] is None
     saved(tmp_path / "complete", "completed")
-    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == ["complete"]
+    assert l.prune_runs(tmp_path, {"WISE_RUN_HISTORY_CAP": "1"})["pruned"] == []
     assert (tmp_path / "odd").exists()
 
 

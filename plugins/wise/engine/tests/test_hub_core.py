@@ -273,6 +273,19 @@ def test_request_timeout_and_late_reply(world):
     assert world.hub.fetch(a)["messages"][0]["body"] == "sorry"
 
 
+def test_reply_to_a_requester_that_left_says_not_to_wait(world):
+    a, b = world.session("a"), world.session("b")
+    message = world.hub.publish(a, to="session/b", body="?", expects_reply=True)["message_id"]
+    world.hub.fetch(b)
+    world.hub.close_session(a, "logout")
+    sent = world.hub.publish(b, body="answer", in_reply_to=message)
+    assert "Do not wait" in sent["next"]
+    c = world.session("c")
+    live = world.hub.publish(c, to="session/b", body="?", expects_reply=True)["message_id"]
+    world.hub.fetch(b)
+    assert "next" not in world.hub.publish(b, body="answer", in_reply_to=live)
+
+
 def test_reply_to_a_gone_requester_closes_the_request(world):
     a, b = world.session("a"), world.session("b")
     message = world.hub.publish(a, to="session/b", body="?", expects_reply=True)["message_id"]
