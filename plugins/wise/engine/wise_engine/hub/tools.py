@@ -111,7 +111,8 @@ COMM_TOOLS: list[dict[str, Any]] = [
         "Send a message. The result is the `stored` receipt with each receiver and its "
         "presence. It does not wait for the receiver. Later receipts (processed, dead, "
         "undeliverable) arrive in your context. If this call fails, call it again with the "
-        "same idempotency_key.",
+        "same idempotency_key. To answer a message that needs a reply, use wise_comm_reply, "
+        "not this tool.",
         {
             **_SEND,
             "ack_mode": {
@@ -148,7 +149,8 @@ COMM_TOOLS: list[dict[str, Any]] = [
         "Read your messages. With no argument: the new messages and receipts. With message_id: "
         "one message with its full body, also when a hook showed only its header. With "
         "include_open: also messages that you have and did not ack. With wait_s: wait for a new "
-        "message (use this between steps in a harness that does not push messages).",
+        "message (use this between steps in a harness that does not push messages). When a "
+        "message has `next`, make that call.",
         {
             "message_id": _MESSAGE_ID,
             "include_open": {"type": "boolean", "default": False},
@@ -180,7 +182,9 @@ COMM_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "wise_comm_reply",
-        "Reply to a message. The reply goes to its sender and also acks the message.",
+        "Answer a message that needs a reply. This is the only tool that answers a request: "
+        "the reply goes to the waiting sender and also acks the message. Do not use "
+        "wise_comm_publish for the answer.",
         {
             "message_id": _MESSAGE_ID,
             "body": {"type": "string"},

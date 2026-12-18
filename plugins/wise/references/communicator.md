@@ -86,11 +86,12 @@ receiver that refuses ends at once with the receiver's note.
 
 New messages arrive in your context by themselves in a harness with hooks.
 In a harness without hooks, call `wise_comm_read` between steps.
-Each message shows what it needs:
+Each message shows what it needs. A tool result gives the exact call in `next`:
 
 - No line: nothing. The delivery closed the message.
 - "Needs an ack": call `wise_comm_ack` when you processed it.
-- "Needs a reply": call `wise_comm_reply`.
+- "Needs a reply": call `wise_comm_reply` with the id of that message. The
+  sender waits for this call. `wise_comm_publish` does not answer a request.
 - A command: call `wise_comm_claim` first. If the claim fails, do not do the
   work. Then do the work, and call `wise_comm_ack` or `wise_comm_reply`.
 

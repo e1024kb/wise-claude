@@ -45,6 +45,9 @@ or it ends as `dead` (the receiver refused it or the attempts ended),
 - `info` and `context` close at delivery by default. A `command`, a request
   and a message with `ack_mode: processed` close when the receiver acks or
   replies. The sender then gets a `processed` receipt with a note.
+- Only `wise_comm_reply` answers a request. Each request shows the receiver
+  the exact call with its id. If the receiver sends the requester a plain
+  message instead, the receipt has `owed_reply` with that call.
 - A request has a reply deadline (default 20 minutes). It ends earlier when
   no receiver can answer.
 - A delivery without an ack returns after 5 minutes, at most 5 times.

@@ -618,7 +618,7 @@ class HubService:
         lines: list[str] = []
         for item in owed:
             need = (
-                "wise_comm_reply"
+                "wise_comm_reply with this id (wise_comm_publish does not answer it)"
                 if item["needs"] == "reply"
                 else "wise_comm_ack (after wise_comm_claim for a command)"
             )
