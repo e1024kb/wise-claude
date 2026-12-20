@@ -121,13 +121,14 @@ def test_stage_order_and_explicit_answers():
     stage = p.build_questionary(defn, ready, answer)
     assert [i for i in ids(stage) if not i.startswith("input.")] == ["model.analyze-design"]
     codex = next(q for q in stage["questions"] if q["id"] == "model.analyze-design")
-    assert codex["default"] == "gpt-6-astra"
+    assert codex["default"] == "gpt-6.3-astra"
     assert [o["value"] for o in codex["options"]] == [
-        "gpt-6-astra",
-        "gpt-6.1-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
         "gpt-6-luna",
     ]
-    assert codex["options"][0]["label"] == "GPT-6 Astra (default)"
+    assert codex["options"][0]["label"] == "GPT-6.3 Astra (default)"
     answer["model.analyze-design"] = "gpt-6-luna"
     stage = p.build_questionary(defn, ready, answer)
     assert [i for i in ids(stage) if not i.startswith("input.")] == [
@@ -673,7 +674,7 @@ def test_all_bundled_enum_inputs_are_choices():
         ({}, dict(harness="claude", model="claude-opus-5-5", effort="high")),
         (
             {"harness.analyze-design": "codex"},
-            dict(harness="codex", model="gpt-6-astra", effort="high"),
+            dict(harness="codex", model="gpt-6.3-astra", effort="high"),
         ),
         (
             {"harness.analyze-design": "bard"},
@@ -719,7 +720,7 @@ def test_complete_answers_and_selection():
         for g in groups(defn)
     )
     steered = p.complete_answers(defn, ctx, {"harness.analyze-design": "codex"})
-    assert steered["answers"]["model.analyze-design"] == "gpt-6-astra"
+    assert steered["answers"]["model.analyze-design"] == "gpt-6.3-astra"
     assert steered["answers"]["effort.analyze-design"] == "high"
     defn = definition()
     assert len(p.apply_answers(defn, {})["enabled_steps"]) == len(defn["steps"])
@@ -1170,3 +1171,20 @@ def test_pages_hold_at_most_four_questions_and_never_straddle_a_stage():
     chunks = lambda items: [items[i : i + 4] for i in range(0, len(items), 4)]  # noqa: E731
     assert len(harness) == 8 and stage["pages"] == chunks(inputs) + chunks(harness)
     assert all(len(page) <= p.PAGE_SIZE for page in stage["pages"])
+
+
+def test_a_pinned_typed_only_model_is_a_picker_option():
+    defn = extended()
+    group = next(g for g in p._groups(defn) if g["id"] == "analyze-design")
+    group = {
+        **group,
+        "default": {**group.get("default", {}), "harness": "codex", "model": "gpt-6-astra"},
+    }
+    question = p._stage_group(defn, group, {}, ["claude", "codex"])["questions"][0]
+    if question["id"].startswith("harness."):
+        question = p._stage_group(
+            defn, group, {"harness.analyze-design": "codex"}, ["claude", "codex"]
+        )["questions"][0]
+    values = [option["value"] for option in question["options"]]
+    assert question["default"] == "gpt-6-astra"
+    assert values == ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"]

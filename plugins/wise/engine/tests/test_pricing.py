@@ -55,6 +55,16 @@ def test_price_table():
     assert price_for("claude", "claude-sonnet-5") == dict(
         input=2, output=10, cache_read=0.2, cache_write=2.5
     )
+    assert price_for("codex", "gpt-6.3-astra") == dict(
+        input=8, output=40, cache_read=0.4, cache_write=10, cached_in_input=True
+    )
+    assert price_for("codex", "gpt-6.2-astra") == price_for("codex", "gpt-6.3-astra")
+    assert price_for("codex", "gpt-6.2-sol") == dict(
+        input=2, output=10, cache_read=0.1, cache_write=2.5, cached_in_input=True
+    )
+    assert price_for("codex", "gpt-6.1-terra") == dict(
+        input=1, output=5, cache_read=0.05, cache_write=1.25, cached_in_input=True
+    )
     assert price_for("codex", "gpt-6-astra") == dict(
         input=10, output=50, cache_read=1, cache_write=12.5, cached_in_input=True
     )
