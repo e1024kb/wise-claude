@@ -263,7 +263,7 @@ days.
 ## 7. Messages
 
 The sender gives the address, the body and the options. The hub adds the id,
-the sender and the delivery state.
+the sender, the ack wait and the delivery state.
 
 | Field | Rule |
 |---|---|
@@ -278,8 +278,8 @@ the sender and the delivery state.
 | `in_reply_to` | Set on a reply. Holds the id of the original. |
 | `ack_mode` | `delivered` or `processed`. Says what closes the delivery. `delivered` is refused for a command and for a request. |
 | `idempotency_key` | A second publish from the same sender with the same key stores no second message and returns the state of the first. |
-| `ack_wait_s` | The time for an ack before the hub gives the message again. Default: 5 minutes. |
-| `ttl_s` | The time to live of an undelivered message. Default: 24 hours. |
+| `ack_wait_s` | The time for an ack before the hub gives the message again. The hub sets it to 5 minutes. The tools have no option for it. |
+| `ttl_s` | The time to live of a delivery that is `stored`. Default: 24 hours. |
 | `request_deadline_s` | The time for a reply. Default: 20 minutes. |
 | `attempt` | The hub sets it on each delivery. A value above 1 marks a redelivery. |
 
@@ -307,10 +307,11 @@ change before it acts on it.
 stateDiagram-v2
   [*] --> stored: publish (on disk in the hub)
   stored --> delivered: a hook adds it to the context, or a read returns it
-  delivered --> processed: the client confirms the handover (info and context)
-  delivered --> processed: the agent calls ack or reply (request, or ack mode processed)
+  delivered --> processed: the client confirms the handover (a message that closes at delivery)
+  delivered --> processed: the agent calls ack with status ok, or reply (request, or ack mode processed)
   delivered --> claimed: the agent calls claim (commands only)
-  claimed --> processed: the agent calls ack or reply
+  claimed --> processed: the agent calls ack with status ok, or reply
+  claimed --> dead: the agent acks with status failed
   delivered --> stored: no ack before the ack wait ends (attempt + 1)
   claimed --> stored: the claim ends with no ack (attempt + 1)
   delivered --> reassigned: a group message moves to the next member
@@ -332,9 +333,12 @@ Figure 3. Life of one delivery. `processed`, `dead`, `undeliverable` and
 
 - One hub call moves a delivery from `stored` to `delivered` and gives it
   to one caller only. A hook and a read cannot both get the same delivery.
-- The client confirms each result that it gets. Without that confirmation
-  the hub gives the message again after 15 seconds. A hook that reached its
-  time limit thus loses no message.
+- The client confirms each result that it gets. For a message that closes
+  at delivery, with its body in the handover, the hub gives the message
+  again after 15 seconds without that confirmation. Each other handover
+  waits for the ack wait (5 minutes). Each handover uses one attempt, also
+  one that the client did not confirm. After 5 attempts the delivery is
+  `dead`, and the sender gets the receipt.
 - One hook call adds at most 8,000 characters to the context. A body that
   does not fit shows as a header (id, sender, type, size), and the session
   reads the body with `wise_comm_read(message_id=...)`. A message that
@@ -350,8 +354,10 @@ Figure 3. Life of one delivery. `processed`, `dead`, `undeliverable` and
 - When the ack wait ends with no ack, the delivery returns to `stored` and
   comes again at the next contact of the receiver. A repeat through a hook
   shows the header, not the full body.
-- The limit is 5 attempts or the time to live (24 hours), whichever comes
-  first. After that the delivery is `dead`.
+- The limit is 5 attempts. After that the delivery is `dead`.
+- The time to live (24 hours) applies to a delivery that is `stored`. When
+  it ends, that delivery is `dead`. A delivery that is `delivered` or
+  `claimed` stays open until its ack wait or its claim ends.
 
 ### Duplicates
 
@@ -449,17 +455,19 @@ sequenceDiagram
   CB->>B: 5. a hook adds the message to the context
   CB-->>H: delivered
   Note over B: Agent B ends its turn with no reply
-  Note over H: 6. the ack wait ends, attempt + 1
-  H->>CB: 7. deliver, attempt 2
-  CB->>B: 8. the message comes again, as a repeat
+  CA-->>A: 6. after 45 s the call returns: no reply yet, with the message id
+  Note over H: 7. the ack wait ends (5 minutes), attempt + 1
+  H->>CB: 8. deliver, attempt 2
+  CB->>B: 9. the message comes again, as a repeat
   B->>CB: wise_comm_reply(message_id, body)
-  CB->>H: 9. reply, the original is processed
-  H->>CA: 10. the reply
-  CA->>A: 11. the tool call returns the reply
+  CB->>H: 10. reply, the original is processed
+  H->>CA: 11. the reply
+  CA->>A: 12. the reply arrives in the context of Agent A, or a new wise_comm_request(message_id) returns it
 ```
 
-Figure 4. A request that survives one lost delivery. The requester sees one
-tool call and one result.
+Figure 4. A request that survives one lost delivery. One call waits at most
+45 s, and the redelivery comes after the ack wait of 5 minutes. Thus the
+first call returns with no reply, and the reply arrives later.
 
 | Ref | Rule |
 |---|---|
@@ -527,9 +535,9 @@ flowchart LR
     direction TB
     PTR["Pointer: moves to the next member for each message, skips members that are not idle or busy"]
   end
-  R1["reviewer-1 (idle): gets 1 and 3"]
+  R1["reviewer-1 (idle, no open delivery): gets 1 and 3"]
   R2["reviewer-2 (unreachable): skipped, gets nothing until it returns"]
-  R3["reviewer-3 (busy): gets 2"]
+  R3["reviewer-3 (idle, no open delivery): gets 2"]
   PUB --> G
   G -- "1, 3" --> R1
   G -. "skipped" .-> R2
@@ -537,7 +545,8 @@ flowchart LR
 ```
 
 Figure 5. A group channel gives each message to one member. The pointer is
-in the hub store, so all publishers see the same rotation.
+in the hub store, so all publishers see the same rotation. In this example
+the two healthy members are equal, so the pointer alone picks the member.
 
 - Member order is the order in which the members joined the group.
 - The hub prefers an `idle` member, then the member with the fewest open
@@ -685,8 +694,10 @@ The trust boundary is the operating system user. Each process of that user
 can already read the files of the user, so the hub does not defend against
 such a process. It defends a session against text from another session.
 
-- S1. Local only. The hub listens on a private local socket and opens no
-  network port. The socket, the store and the settings are readable by the
+- S1. Local transport only. The hub listens on a private local socket and
+  opens no network port. A message that reaches a session goes into the
+  context of its model, so the model provider of that session processes it
+  like each other text of the session. The socket, the store and the settings are readable by the
   user only.
 - S2. The hub takes the identity of a caller from the socket peer process,
   not from the call. The identity is the first parent process that is not

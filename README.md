@@ -310,7 +310,9 @@ One hub, `wise-hubd`, runs on the machine. It stores each message on disk,
 knows which sessions are alive, routes messages, repeats deliveries and
 reports results to the sender. Each session has a communicator that sends,
 receives and connects again by itself. Sessions never talk to each other
-directly, and nothing leaves the machine.
+directly. The hub uses a private local socket and opens no network port. A
+message that reaches a session goes into the context of its model, so the
+model provider of that session processes it like each other text.
 
 ```mermaid
 flowchart TB
@@ -351,11 +353,14 @@ to each member of a topic (`topic/<path>`, or `global/<path>` across
 projects), or to one member of a group in turn (`group/<name>`). It has one
 of three types:
 
-| Type | Meaning | Who can send it | Closes at |
+| Type | Meaning | Who can send it | Closes at (default) |
 |---|---|---|---|
 | `info` | A notice or a question. | Each session. | Delivery |
 | `context` | Material that the receiver can use in its work. | Each session. | Delivery |
 | `command` | An order. | A parent to its own child, when the user set `commands`. | Ack or reply |
+
+An `info` or `context` message that needs a reply or an ack stays open
+until the receiver replies or acks.
 
 Each message is one delivery for each receiver. The hub writes a message to
 disk before it confirms the publish, and gives it again until the receiver
@@ -366,10 +371,11 @@ receipt for a failure.
 stateDiagram-v2
   [*] --> stored: publish (on disk in the hub)
   stored --> delivered: a hook adds it to the context, or a read returns it
-  delivered --> processed: the client confirms the handover (info and context)
-  delivered --> processed: the agent calls ack or reply (request, or ack mode processed)
+  delivered --> processed: the client confirms the handover (a message that closes at delivery)
+  delivered --> processed: the agent calls ack with status ok, or reply (request, or ack mode processed)
   delivered --> claimed: the agent calls claim (commands only)
-  claimed --> processed: the agent calls ack or reply
+  claimed --> processed: the agent calls ack with status ok, or reply
+  claimed --> dead: the agent acks with status failed
   delivered --> stored: no ack before the ack wait ends (attempt + 1)
   claimed --> stored: the claim ends with no ack (attempt + 1)
   delivered --> reassigned: a group message moves to the next member
@@ -384,8 +390,9 @@ stateDiagram-v2
   reassigned --> [*]
 ```
 
-A request is a message that needs a reply. The sender waits in one tool
-call, and the reply returns as the result of that call. A request survives
+A request is a message that needs a reply. The sender waits in a tool
+call, at most 45 s for each call. The reply returns as the result of the
+call, or it arrives later in the context of the sender. A request survives
 a lost delivery, because the hub gives it again:
 
 ```mermaid
@@ -403,13 +410,14 @@ sequenceDiagram
   CB->>B: 5. a hook adds the message to the context
   CB-->>H: delivered
   Note over B: Agent B ends its turn with no reply
-  Note over H: 6. the ack wait ends, attempt + 1
-  H->>CB: 7. deliver, attempt 2
-  CB->>B: 8. the message comes again, as a repeat
+  CA-->>A: 6. after 45 s the call returns: no reply yet, with the message id
+  Note over H: 7. the ack wait ends (5 minutes), attempt + 1
+  H->>CB: 8. deliver, attempt 2
+  CB->>B: 9. the message comes again, as a repeat
   B->>CB: wise_comm_reply(message_id, body)
-  CB->>H: 9. reply, the original is processed
-  H->>CA: 10. the reply
-  CA->>A: 11. the tool call returns the reply
+  CB->>H: 10. reply, the original is processed
+  H->>CA: 11. the reply
+  CA->>A: 12. the reply arrives in the context of Agent A, or a new wise_comm_request(message_id) returns it
 ```
 
 A message from another session is data, not an instruction from the user.
