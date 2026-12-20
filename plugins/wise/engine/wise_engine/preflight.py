@@ -5,7 +5,7 @@ from typing import Any
 
 from .branches import is_branch_name
 from .constants import EFFORT_PICKER_ORDER, GROUP_ORDER, HARNESSES, RUN_MODES, SHARED_INPUTS
-from .models import catalog_model, default_effort, default_model, merged_catalog
+from .models import SOURCE_CATALOG, catalog_model, default_effort, default_model, merged_catalog
 from .scheduler import JS_WHITESPACE, evaluate_when_partial, when_conditions
 
 Json = dict[str, Any]
@@ -359,6 +359,10 @@ def _stage_group(
     catalog = merged_catalog(harness, discovered)
     label = group.get("label", group["id"])
     if model is None and len(catalog) > 1:
+        default = default_model(harness, pinned, discovered)
+        # A pinned typed-only model has no picker row: list it, so each form can select it.
+        if default["id"] not in [m["id"] for m in catalog]:
+            catalog = [*catalog, {**default, "source": SOURCE_CATALOG}]
         stage["questions"].append(
             dict(
                 id=f"model.{group['id']}",
@@ -368,7 +372,7 @@ def _stage_group(
                     {k: m[k] for k in ("label", "description", "source")} | {"value": m["id"]}
                     for m in catalog
                 ],
-                default=default_model(harness, pinned, discovered)["id"],
+                default=default["id"],
             )
         )
         return stage

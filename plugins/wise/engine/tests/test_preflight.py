@@ -1171,3 +1171,20 @@ def test_pages_hold_at_most_four_questions_and_never_straddle_a_stage():
     chunks = lambda items: [items[i : i + 4] for i in range(0, len(items), 4)]  # noqa: E731
     assert len(harness) == 8 and stage["pages"] == chunks(inputs) + chunks(harness)
     assert all(len(page) <= p.PAGE_SIZE for page in stage["pages"])
+
+
+def test_a_pinned_typed_only_model_is_a_picker_option():
+    defn = extended()
+    group = next(g for g in p._groups(defn) if g["id"] == "analyze-design")
+    group = {
+        **group,
+        "default": {**group.get("default", {}), "harness": "codex", "model": "gpt-6-astra"},
+    }
+    question = p._stage_group(defn, group, {}, ["claude", "codex"])["questions"][0]
+    if question["id"].startswith("harness."):
+        question = p._stage_group(
+            defn, group, {"harness.analyze-design": "codex"}, ["claude", "codex"]
+        )["questions"][0]
+    values = [option["value"] for option in question["options"]]
+    assert question["default"] == "gpt-6-astra"
+    assert values == ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"]
