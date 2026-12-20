@@ -1,7 +1,7 @@
 """Epic fan-out: expansion parsing, the dependency DAG scheduler in the
 `units` step, the fan-out pre-flight inputs and the per-child safeguards
-(duplicate PR, merged verdict, bot-only comments, cursor trailers,
-sequence collisions, base rebase). The daemon restart guard is in
+(duplicate PR, merged verdict, bot-only comments, sequence collisions,
+base rebase). The daemon restart guard is in
 test_daemon.py, the executor-level parallel+current rejection in
 test_executor.py."""
 
@@ -37,7 +37,6 @@ from wise_engine.phases.push import (
     sequence_collisions,
     sequence_number,
 )
-from wise_engine.phases.trailers import strip_cursor_trailers, strip_trailer
 from wise_engine.phases.common import spawn_runner
 from wise_engine.spawn import clean_env
 from wise_engine.units import run_units_step
@@ -824,31 +823,6 @@ def raw_commit(repo, message):
     ).stdout.strip()
     git(repo, "update-ref", "HEAD", sha)
     return sha
-
-
-def test_strip_trailer_keeps_other_trailers():
-    message = "feat: x\n\nbody\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nSigned-off-by: A <a@b>\n"
-    assert strip_trailer(message) == "feat: x\n\nbody\n\nSigned-off-by: A <a@b>\n"
-    assert (
-        strip_trailer("feat: y\n\nCo-authored-by: Ann <ann@x>\n")
-        == "feat: y\n\nCo-authored-by: Ann <ann@x>\n"
-    )
-
-
-def test_cursor_trailers_are_stripped_from_new_commits(repo):
-    git(repo, "checkout", "-b", "feat")
-    before = git(repo, "rev-parse", "HEAD")
-    for n in (1, 2):
-        (repo / f"f{n}.txt").write_text(str(n))
-        git(repo, "add", ".")
-        raw_commit(repo, f"feat: {n}\n\nCo-authored-by: Cursor <cursoragent@cursor.com>\n")
-    assert "cursoragent" in git(repo, "log", "--format=%B", f"{before}..HEAD")
-    ctx = real_ctx(repo)
-    assert asyncio.run(strip_cursor_trailers(ctx, before)) == 2
-    log = git(repo, "log", "--format=%B", f"{before}..HEAD")
-    assert "cursor" not in log.lower() and "feat: 1" in log and "feat: 2" in log
-    assert git(repo, "status", "--porcelain") == ""
-    assert asyncio.run(strip_cursor_trailers(ctx, before)) == 0
 
 
 def test_sequence_collision_is_reported(repo, tmp_path):

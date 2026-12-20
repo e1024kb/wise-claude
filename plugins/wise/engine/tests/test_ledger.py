@@ -100,14 +100,14 @@ def test_state_lifecycle(tmp_path):
             "answers": {"control-mode": "wave-sync"},
             "inputs": {"ticket": "TEST-1"},
             "project": {"kind": "backend"},
-            "provider_permissions": {"claude": "auto", "cursor": "full-access"},
+            "provider_permissions": {"claude": "auto", "grok": "full-access"},
         },
         now="2099-01-01T00:00:00Z",
     )
     assert state["status"] == "running" and state["project"]["kind"] == "backend"
     assert state["answers"]["control-mode"] == "wave-sync"
     assert state["outputs"] == state["inputs"] == {"ticket": "TEST-1"}
-    assert state["provider_permissions"] == {"claude": "auto", "cursor": "full-access"}
+    assert state["provider_permissions"] == {"claude": "auto", "grok": "full-access"}
     assert state["last_activity_at"] == "2099-01-01T00:00:00Z"
     l.update_step(tmp_path, "a", {"status": "running"})
     assert l.read_state(tmp_path)["steps"]["a"]["status"] == "running"

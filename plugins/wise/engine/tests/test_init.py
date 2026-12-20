@@ -53,7 +53,7 @@ def installation(tmp_path):
     )
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name in ("gh", "node", "bun", "claude", "codex", "cursor-agent", "grok", "agy"):
+    for name in ("gh", "node", "bun", "claude", "codex", "grok", "agy"):
         path = bindir / name
         path.write_text("#!/bin/sh\necho optional-tool-must-not-run >&2\nexit 99\n")
         path.chmod(0o755)
@@ -308,7 +308,7 @@ def test_registration_changes_invalidate_cached_init(installation):
     assert call(installation, "init-registry.py", "check").stdout == "INIT:stale:registration\n"
 
 
-@pytest.mark.parametrize("host", ["claude", "codex", "cursor", "grok"])
+@pytest.mark.parametrize("host", ["claude", "codex", "grok"])
 def test_each_conductor_owns_its_registry(installation, host):
     home = installation["plugin"].parent
     host_setup.apply_plan(

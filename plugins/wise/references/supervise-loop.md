@@ -22,7 +22,7 @@ supervision has to live here, at the orchestration layer.
 
 **Sessions without the team tools cannot run this loop.** A caller that
 receives `SUPERVISE=yes` on a session lacking `TeamCreate`, background
-`Agent`, `SendMessage` or `Monitor` (Codex, Cursor, Grok, Antigravity, or a
+`Agent`, `SendMessage` or `Monitor` (Codex, Grok, Antigravity, or a
 Claude child without them) degrades to `SUPERVISE=no`: log one line
 (`supervise: degraded to no (no team tools on this session)`), run the
 work without a watchdog, and never open a picker or stop for it. Under

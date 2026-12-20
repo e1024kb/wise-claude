@@ -258,7 +258,7 @@ def test_permission_floors_and_legacy_state() -> None:
     assert effective_mode("full-access", "auto") == "full-access"
     assert effective_mode(None, "approval-required") == "approval-required"
     assert (
-        provider_permission({"provider_permissions": {"cursor": "full-access"}}, "cursor")
+        provider_permission({"provider_permissions": {"grok": "full-access"}}, "grok")
         == "full-access"
     )
     assert provider_permission({"permissions": "full"}, "claude") == "full-access"
@@ -266,7 +266,7 @@ def test_permission_floors_and_legacy_state() -> None:
     assert provider_permission({}, "antigravity") == "auto"
     assert (
         provider_permission(
-            {"provider_permissions": {"cursor": "auto"}, "permissions": "full"}, "cursor"
+            {"provider_permissions": {"grok": "auto"}, "permissions": "full"}, "grok"
         )
         == "auto"
     )

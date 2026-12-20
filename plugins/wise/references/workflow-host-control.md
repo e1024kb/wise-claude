@@ -1,7 +1,7 @@
 # Workflow host control
 
 Use the installed Wise launcher for engine shell commands from Claude Code,
-Claude Desktop, Codex, Cursor, Grok, and T3 Code. T3 Code uses the underlying
+Claude Desktop, Codex, Grok, and T3 Code. T3 Code uses the underlying
 provider harness's Wise host identity. MCP child environment variables do not
 define variables in the conductor's shell. Never send a literal
 `${CLAUDE_PLUGIN_ROOT}` as a generic host command or infer an installation by
@@ -23,8 +23,8 @@ bash "/absolute/loaded/plugin/engine/engine.sh" setup-host \
 ```
 
 Replace `codex` with the underlying provider harness: `claude`, `codex`,
-`cursor`, or `grok`. In T3 Code, use the provider selected for the main
-conversation. Review the returned Wise entry and changed file paths, then run
+or `grok`. In T3 Code, use the provider selected for the main
+conversation. The Grok Build desktop app is not a separate host. Review the returned Wise entry and changed file paths, then run
 the same command with `--apply` when setup is authorized. The preview never prints other
 servers, credentials or settings. `--config /absolute/config` selects a custom
 profile; pass it when the host's custom location is not already selected by
@@ -33,7 +33,7 @@ profile; pass it when the host's custom location is not already selected by
 The stable launcher is `$HOME/.local/share/wise/bin/wise-engine`. Registration
 stores that resolved absolute path, an argument array containing
 `--wise-host <host> mcp`, and the selected interpreter as `WISE_PYTHON` plus the conductor as `WISE_HOST`.
-Cursor and Codex can filter the parent environment, so interpreter selection must
+Codex can filter the parent environment, so interpreter selection must
 be present in registration rather than assumed to propagate. The launcher itself and its registry are outside the
 plugin cache. It accepts spaces and Unicode in paths without a shell command
 string. Existing unrelated JSON/JSONC members and TOML settings/comments remain
@@ -44,7 +44,7 @@ Each host has its own installation binding in
 `$HOME/.local/share/wise/installations.json`. At the start of each workflow
 skill, resolve the loaded skill root and run its engine's `refresh-host --host
 <host> --plugin-root <loaded-root>`. This refreshes an existing owned registration
-after a plugin upgrade or relocation, including versioned Codex, Cursor and Grok
+after a plugin upgrade or relocation, including versioned Codex and Grok
 cache paths. No path edits are required. A successful old registration alone does
 not prove it selects the loaded installation. Refresh preserves unrelated host
 settings and refuses a missing or externally modified Wise entry; use explicit
@@ -131,17 +131,6 @@ or restart the host and verify that only the managed Wise server remains.
   array-enum fields, so Wise encodes each multi-select option as a required
   boolean form field. Reconnect the host session after
   registration changes, or use its supported MCP reload control and verify again.
-- Cursor: the tested CLI requires native server approval as well as registration.
-  During authorized init, run `cursor-agent mcp enable wise-engine`, then
-  `cursor-agent mcp list-tools wise-engine` to start and list the server's tools.
-  An unapproved-server error requires this native enable step, not another config
-  rewrite. The tested CLI advertises form elicitation. Restart its session after
-  config repair and verify the actual conversation's tool availability. Use the
-  same canonical workspace path for native approval and execution; symlink aliases
-  can select different approval records. Cursor Ask mode also requires an explicit
-  tool permission for MCP calls, even for status queries. A narrowly scoped
-  `Mcp(wise-engine:wise_status)` allow rule permits status without granting other
-  workflow actions; use native approval for the actions the user actually requests.
 - Grok: `grok mcp doctor wise-engine --json` checks launch, handshake and tools.
   Its tested doctor connection does not advertise elicitation. `/mcps` opens
   native MCP controls; `r` refreshes config in the TUI. A healthy doctor result
@@ -317,7 +306,7 @@ decisions still apply. Do not add a question merely to use this procedure.
 #### Main-harness text fallback
 
 Use this only when no permitted native question tool or rendered MCP form is
-usable for the question. This applies equally to Claude, Codex, Grok, Cursor,
+usable for the question. This applies equally to Claude, Codex, Grok,
 T3 Code and other clients. The underlying provider name does not prove UI support.
 An MCP decline with confirmed absent rendering is a transport failure, not a
 user cancellation. If visibility is unknown, ask in the main conversation whether
@@ -348,7 +337,7 @@ never collect text answers themselves. Existing no-prompt policies remain intact
 Treat `AskUserQuestion` in skill prose as the host's supported question mechanism,
 not a guarantee of a blocking tool. Use only tools available in the current mode.
 Choose the control from the question's meaning and the live tool schema, not from
-the provider name. Claude, Codex, Cursor, and Grok sessions can expose different
+the provider name. Claude, Codex, and Grok sessions can expose different
 controls depending on their client and mode. Never invent a `multiSelect` field
 when the available tool does not declare it.
 
@@ -389,7 +378,7 @@ render the permission question as:
 
 Repeat the full picker for every unanswered `permissions.<harness>` returned by
 the engine, including supporting and fallback providers. A selection for Claude
-does not answer Codex or Cursor. Do not reduce the next provider to a chat-only
+does not answer Codex or Grok. Do not reduce the next provider to a chat-only
 "Use Auto too?" confirmation or remove its other allowed choices. Preserve a
 prior answer only for its matching provider; honor an explicit user instruction
 that already names several providers without asking those questions again.
@@ -500,7 +489,7 @@ A model question is the exception: pass a typed model id that is not in the
 list to the engine unchanged. The engine accepts typed-only ids, such as
 `claude-fable-5-1`, and rejects the others.
 
-Harness pickers order their options claude, codex, cursor, grok, antigravity, with
+Harness pickers order their options claude, codex, grok, antigravity, with
 a group's default harness first when the engine puts it there; the engine and
 the `auth` inventory already emit that order, keep it. Permission pickers
 order theirs Bypass permissions, Auto, Approval required, and the engine asks
@@ -510,7 +499,7 @@ predefined catalog first (`source: catalog`, hand-ordered: for claude Fable
 5.2, Opus 5.5, Opus 4.8, Sonnet 5.5, Haiku 5.5, Haiku 4.5, Fable 5), then the models the
 installed harness reported (`source: harness`) in the harness's own order;
 mention the source in the description
-when the host shows one (`reported by the cursor harness`), not in the value.
+when the host shows one (`reported by the grok harness`), not in the value.
 For claude the first four catalog entries are Fable 5.2, Opus 5.5, Opus 4.8 and
 Sonnet 5.5, so on Claude Code they are the visible rows and the remaining ids
 go into the question text.
@@ -566,7 +555,6 @@ question-display acknowledgement is never an answer.
 
 Official host references: [Claude MCP](https://code.claude.com/docs/en/mcp),
 [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli),
-[Cursor MCP](https://cursor.com/docs/mcp),
 [Grok MCP](https://docs.x.ai/build/features/mcp-servers).
 
 ## CLI control when session tools are unavailable

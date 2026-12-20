@@ -399,7 +399,7 @@ def test_the_removed_gemini_harness_fails_with_the_replacement_named():
     }
     messages = [issue["message"] for issue in validate_def(raw, "w.yaml")["issues"]]
     wanted = (
-        "harness must be one of claude | codex | cursor | grok | antigravity"
+        "harness must be one of claude | codex | grok | antigravity"
         " (gemini was removed: use antigravity)"
     )
     assert messages.count(wanted) == 2
@@ -694,3 +694,28 @@ def test_the_preflight_command_survives_a_harness_answer_that_is_not_text(value)
     )
     assert code == 0, err.getvalue()
     json.loads(out.getvalue())
+
+
+def test_the_removed_cursor_harness_is_refused_in_a_workflow_and_an_answer():
+    from wise_engine.host_setup import SetupError, config_path
+    from wise_engine.preflight import retired_harness_answers
+
+    raw = {
+        "version": 2,
+        "name": "w",
+        "steps": [
+            {"id": "a", "type": "agent", "prompt": "p", "harness": "cursor", "fallback": ["cursor"]}
+        ],
+    }
+    messages = [issue["message"] for issue in validate_def(raw, "w.yaml")["issues"]]
+    wanted = (
+        "harness must be one of claude | codex | grok | antigravity (cursor was removed: use grok)"
+    )
+    assert messages.count(wanted) == 2
+    answers = {"harness.review": "cursor", "harness.plan": "grok", "permissions.cursor": "auto"}
+    assert retired_harness_answers(answers) == {
+        "harness.review": "cursor",
+        "permissions.cursor": "cursor",
+    }
+    with pytest.raises(SetupError, match="cursor host was removed: use grok"):
+        config_path("cursor", Path("/nonexistent"))

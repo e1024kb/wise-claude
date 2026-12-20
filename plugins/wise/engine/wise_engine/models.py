@@ -80,35 +80,31 @@ MODEL_CATALOG: dict[str, Any] = {
             "efforts": ["low", "medium", "high"],
         },
     ],
-    "cursor": [
-        {
-            "id": "grok-4.7-high-fast",
-            "label": "Grok 4.7 High Fast",
-            "description": "SpaceXAI's most powerful model, fast mode",
-            "efforts": [],
-        },
-        {
-            "id": "grok-4.7-high",
-            "label": "Grok 4.7 High",
-            "description": "SpaceXAI's most powerful model",
-            "efforts": [],
-        },
-        {
-            "id": "cursor-grok-4.6-high-fast",
-            "label": "Cursor Grok 4.6 High Fast",
-            "description": "previous Cursor Grok, fast mode",
-            "efforts": [],
-        },
-        {
-            "id": "cursor-grok-4.6-high",
-            "label": "Cursor Grok 4.6 High",
-            "description": "previous Cursor Grok",
-            "efforts": [],
-        },
-    ],
     "grok": [
-        {"id": "grok-4.6", "label": "Grok 4.6", "description": "xAI current model", "efforts": []},
-        {"id": "grok-4.5", "label": "Grok 4.5", "description": "previous xAI model", "efforts": []},
+        {
+            "id": "grok-4.7",
+            "label": "Grok 4.7",
+            "description": "Grok Build flagship",
+            "efforts": ["low", "medium", "high", "xhigh"],
+        },
+        {
+            "id": "grok-4.6",
+            "label": "Grok 4.6",
+            "description": "previous Grok",
+            "efforts": ["low", "medium", "high", "xhigh"],
+        },
+        {
+            "id": "composer-2.5",
+            "label": "Composer 2.5",
+            "description": "fast and cost-efficient",
+            "efforts": ["low", "medium", "high", "xhigh"],
+        },
+        {
+            "id": "grok-4.5",
+            "label": "Grok 4.5",
+            "description": "older Grok",
+            "efforts": ["low", "medium", "high", "xhigh"],
+        },
     ],
     "antigravity": [
         {
@@ -243,10 +239,11 @@ CLAUDE_ALIASES: dict[str, Any] = {
 Discovered = dict[str, list[dict[str, Any]]]
 
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
-CURSOR_LINE_RE = re.compile(r"^(?P<id>\S+)\s+-\s+(?P<label>.+?)\s*$")
 ANTIGRAVITY_LINE_RE = re.compile(r"^(?P<id>\S+)\t(?P<label>.+?)\s*$")
 EFFORT_SUFFIX_RE = re.compile(r"-(?P<effort>" + "|".join(EFFORTS) + r")$")
 EFFORT_LABEL_RE = re.compile(r"\s*\([^)]*\)$")
+# Every model of the grok CLI takes these `--reasoning-effort` levels.
+GROK_EFFORTS = ("low", "medium", "high", "xhigh")
 GROK_LINE_RE = re.compile(r"^\s*[*-]\s+(?P<id>\S+)(?:\s+\((?P<note>[^)]*)\))?\s*$")
 
 
@@ -263,16 +260,6 @@ def discovered_model(harness: str, model_id: str, label: str | None = None) -> d
     }
 
 
-def parse_cursor_models(harness: str, text: str) -> list[dict[str, Any]]:
-    rows = []
-    for line in text.splitlines():
-        match = CURSOR_LINE_RE.match(line.strip())
-        if match is None or not MODEL_ID_RE.match(match["id"]):
-            continue
-        rows.append(discovered_model(harness, match["id"], match["label"]))
-    return rows
-
-
 def parse_grok_models(harness: str, text: str) -> list[dict[str, Any]]:
     rows = []
     listing = False
@@ -283,7 +270,10 @@ def parse_grok_models(harness: str, text: str) -> list[dict[str, Any]]:
         match = GROK_LINE_RE.match(line)
         if match is None or not MODEL_ID_RE.match(match["id"]):
             continue
-        rows.append(discovered_model(harness, match["id"]))
+        # `default` is the alias of the model that the CLI marks `(default)`.
+        if match["id"] == "default":
+            continue
+        rows.append({**discovered_model(harness, match["id"]), "efforts": list(GROK_EFFORTS)})
     return rows
 
 
@@ -306,7 +296,6 @@ def parse_antigravity_models(harness: str, text: str) -> list[dict[str, Any]]:
 
 
 MODEL_PARSERS: dict[str, Callable[[str, str], list[dict[str, Any]]]] = {
-    "cursor": parse_cursor_models,
     "grok": parse_grok_models,
     "antigravity": parse_antigravity_models,
 }

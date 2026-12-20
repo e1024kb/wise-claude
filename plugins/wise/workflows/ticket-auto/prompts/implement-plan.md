@@ -34,7 +34,7 @@ Source of truth for the `/wise-implement-plan-auto` skill and the
   nobody is watching to un-stick a hung executor by hand. `yes` is
   honoured **only when the session exposes the team tools**
   (`TeamCreate`, background `Agent`, `SendMessage`, `Monitor`); on any
-  other session (Codex, Cursor, Grok, Antigravity, or a Claude child without
+  other session (Codex, Grok, Antigravity, or a Claude child without
   them) it degrades to `no` with one log line — the engine's own stale
   policy (`stale_after`: nudge, then kill) is the watchdog there. The
   two paths differ ONLY in how §2a dispatches; §2b/§2c are identical.
@@ -76,7 +76,7 @@ Pick the route once per run from the tools the session exposes:
   concurrently, inheriting the current model. Each executor has **fresh
   context** — it sees only its task plus the shared spec, never the other
   tasks' transcripts.
-- **Route 2 — sequential inline** (no subagent tool: Codex, Cursor, Grok
+- **Route 2 — sequential inline** (no subagent tool: Codex, Grok
   and Antigravity children, or a Claude child without `Task`). Take the wave's
   tasks **one at a time, in plan order**, and for each apply `executor.md`
   as your own instructions in the current context: read only that task's
@@ -137,7 +137,7 @@ subagents all return, the orchestrator processes each `done` task
    when this Claude Code session lists it, otherwise the same cleanup
    inline on the current model per
    `${CLAUDE_PLUGIN_ROOT}/references/simplify-instructions.md` (Codex,
-   Cursor, Grok, Antigravity, or Claude without the plugin). A missing agent
+   Grok, Antigravity, or Claude without the plugin). A missing agent
    never blocks the wave and never opens a picker. On a simplify error
    (the pass ran and broke the tree), mark the task `failed`, do **not**
    stage, validate, or commit that task's files (the pass-failure

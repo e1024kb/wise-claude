@@ -23,7 +23,7 @@ questions in autonomous or otherwise prompt-free procedures.
 
 Set up the Python runtime, then report the optional capabilities the user selects.
 Select the conductor host explicitly from the current session: `claude`, `codex`,
-`cursor`, or `grok`. Set `WISE_HOST` to that host. Never infer it from installed
+or `grok`. Set `WISE_HOST` to that host. Never infer it from installed
 provider CLIs. Resolve `WISE_PLUGIN_ROOT` from this loaded skill's location, two
 directories above its skill folder, rather than searching for a newer cache version.
 The registry lives at `$HOME/.local/share/wise/init/<host>.json`. Engine dependencies
@@ -108,10 +108,7 @@ for host-specific registration, exact Claude installation selectors, and rollbac
 The stable launcher is `$HOME/.local/share/wise/bin/wise-engine`; select its host
 with `--wise-host "$WISE_HOST"` or `WISE_HOST`.
 
-For Cursor, run `cursor-agent mcp enable wise-engine` as part of this authorized
-setup before `cursor-agent mcp list-tools wise-engine`; its native server approval
-is separate from writing configuration. For other hosts, use their native checks
-in the shared reference.
+Use each host's native checks in the shared reference.
 
 Doctor validates registration and launcher files; it does not prove a native host
 session connected. Reload the host as its setup instructions require, then call
@@ -131,7 +128,7 @@ harness instead of opening their own prompts.
 
 Only for a main Codex client using Codex configuration, inspect
 `codex features list` for the exact `default_mode_request_user_input` row.
-Do not apply this setting to Claude, Grok, Cursor or T3 Code merely because
+Do not apply this setting to Claude, Grok or T3 Code merely because
 Codex is installed or runs as a child/provider. T3 Code uses its own exposed
 question tools. If the CLI is absent, the feature is unknown, or the CLI's
 configuration cannot be matched to the active client, report the limitation
@@ -181,8 +178,8 @@ after the user completes it. Never print credential values.
 bash "${WISE_PLUGIN_ROOT}/engine/engine.sh" auth
 ```
 
-Report each harness's `INSTALLED`, `LOGIN`, and `LOGIN_CMD` fields. All five
-providers are optional: `claude`, `codex`, `cursor-agent`, `grok`, and `agy`.
+Report each harness's `INSTALLED`, `LOGIN`, and `LOGIN_CMD` fields. All four
+providers are optional: `claude`, `codex`, `grok`, and `agy`.
 An unsuccessful aggregate auth exit is diagnostic and does not invalidate the
 managed runtime. A workflow probes only the providers its enabled steps require.
 Explain the selected provider's identity before discussing its login or billing.

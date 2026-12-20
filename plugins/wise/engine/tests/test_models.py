@@ -64,13 +64,17 @@ def test_alias_and_effort_boundaries():
     assert default_effort({"efforts": ["medium", "xhigh"]}, "high") == "medium"
     assert default_effort({"efforts": ["medium", "xhigh"]}, "low") == "medium"
     assert default_effort({"efforts": ["medium", "xhigh"]}, "bogus") == "medium"
-    assert [entry["id"] for entry in catalog_for("cursor")] == [
-        "grok-4.7-high-fast",
-        "grok-4.7-high",
-        "cursor-grok-4.6-high-fast",
-        "cursor-grok-4.6-high",
+    assert [entry["id"] for entry in catalog_for("grok")] == [
+        "grok-4.7",
+        "grok-4.6",
+        "composer-2.5",
+        "grok-4.5",
     ]
-    assert catalog_model("cursor", "grok-4.6") is None
+    assert all(
+        entry["efforts"] == ["low", "medium", "high", "xhigh"] for entry in catalog_for("grok")
+    )
+    assert default_effort(catalog_for("grok")[0], "max") == "xhigh"
+    assert catalog_model("grok", "grok-4.7-high-fast") is None
     assert catalog_model("grok", "grok-4.6")["id"] == "grok-4.6"
     assert [entry["id"] for entry in catalog_for("claude")] == [
         "claude-fable-5-2",
@@ -83,70 +87,60 @@ def test_alias_and_effort_boundaries():
     ]
 
 
-CURSOR_LISTING = """Available models
+GROK_LISTING = """You are logged in with cursor.com.
 
-auto - Auto (default)
-gpt-5.3-codex-low - Codex 5.3 Low
-cursor-grok-4.6-high - Cursor Grok 4.6
-claude-opus-5-5-thinking-high - Claude Opus 5.5 1M Thinking
-not a model line
-bad id! - Broken
-"""
-
-GROK_LISTING = """You are logged in with grok.com.
-
-Default model: grok-4.6
+Default model: grok-4.7
 
 Available models:
-  * grok-4.6 (default)
-  - grok-4.5
+  - default
+  * grok-4.7 (default)
+  - grok-4.6
+  - composer-2.5
+  - claude-opus-5-5
+  - gpt-6.3-astra
   - bad id!
 """
 
 
 def test_parse_model_listings():
-    cursor = parse_model_listing("cursor", CURSOR_LISTING)
-    assert [(m["id"], m["label"]) for m in cursor] == [
-        ("auto", "Auto (default)"),
-        ("gpt-5.3-codex-low", "Codex 5.3 Low"),
-        ("cursor-grok-4.6-high", "Cursor Grok 4.6"),
-        ("claude-opus-5-5-thinking-high", "Claude Opus 5.5 1M Thinking"),
-    ]
-    assert all(m["efforts"] == [] and "cursor" in m["description"] for m in cursor)
     grok = parse_model_listing("grok", GROK_LISTING)
     assert [(m["id"], m["label"]) for m in grok] == [
+        ("grok-4.7", "grok-4.7"),
         ("grok-4.6", "grok-4.6"),
-        ("grok-4.5", "grok-4.5"),
+        ("composer-2.5", "composer-2.5"),
+        ("claude-opus-5-5", "claude-opus-5-5"),
+        ("gpt-6.3-astra", "gpt-6.3-astra"),
     ]
-    assert parse_model_listing("grok", "Default model: grok-4.6\n") == []
-    assert parse_model_listing("claude", CURSOR_LISTING) == []
+    assert all(
+        m["efforts"] == ["low", "medium", "high", "xhigh"] and "grok" in m["description"]
+        for m in grok
+    )
+    assert parse_model_listing("grok", "Default model: grok-4.7\n") == []
+    assert parse_model_listing("claude", GROK_LISTING) == []
     assert parse_model_listing("codex", GROK_LISTING) == []
 
 
 def test_merged_catalog_keeps_catalog_first_then_reported_unique_additions():
-    discovered = parse_model_listing("cursor", CURSOR_LISTING)
-    merged = merged_catalog("cursor", discovered)
+    discovered = parse_model_listing("grok", GROK_LISTING)
+    merged = merged_catalog("grok", discovered)
     assert [(m["id"], m["source"]) for m in merged] == [
-        ("grok-4.7-high-fast", "catalog"),
-        ("grok-4.7-high", "catalog"),
-        ("cursor-grok-4.6-high-fast", "catalog"),
-        ("cursor-grok-4.6-high", "catalog"),
-        ("auto", "harness"),
-        ("gpt-5.3-codex-low", "harness"),
-        ("claude-opus-5-5-thinking-high", "harness"),
+        ("grok-4.7", "catalog"),
+        ("grok-4.6", "catalog"),
+        ("composer-2.5", "catalog"),
+        ("grok-4.5", "catalog"),
+        ("claude-opus-5-5", "harness"),
+        ("gpt-6.3-astra", "harness"),
     ]
     # extras keep the harness's own order; a repeated id keeps its first slot
-    assert merged == merged_catalog("cursor", discovered + list(reversed(discovered)))
-    assert [m["source"] for m in merged_catalog("cursor")] == ["catalog"] * 4
-    shouted = merged_catalog(
-        "cursor", [{"id": "CURSOR-GROK-4.6-HIGH"}, {"id": "Auto"}, {"id": "auto"}]
-    )
-    assert [(m["id"], m["source"]) for m in shouted[4:]] == [("Auto", "harness")]
-    assert catalog_model("cursor", "auto") is None
-    assert catalog_model("cursor", " AUTO ", discovered)["source"] == "harness"
-    assert catalog_model("cursor", "cursor-grok-4.6-high", discovered)["source"] == "catalog"
-    assert default_model("cursor", "auto", discovered)["id"] == "auto"
-    assert default_model("cursor", "missing", discovered)["id"] == "grok-4.7-high-fast"
+    assert merged == merged_catalog("grok", discovered + list(reversed(discovered)))
+    assert [m["source"] for m in merged_catalog("grok")] == ["catalog"] * 4
+    shouted = merged_catalog("grok", [{"id": "COMPOSER-2.5"}, {"id": "Kimi-K3"}, {"id": "kimi-k3"}])
+    assert [(m["id"], m["source"]) for m in shouted[4:]] == [("Kimi-K3", "harness")]
+    assert catalog_model("grok", "gpt-6.3-astra") is None
+    assert catalog_model("grok", " GPT-6.3-ASTRA ", discovered)["source"] == "harness"
+    assert catalog_model("grok", "composer-2.5", discovered)["source"] == "catalog"
+    assert default_model("grok", "gpt-6.3-astra", discovered)["id"] == "gpt-6.3-astra"
+    assert default_model("grok", "missing", discovered)["id"] == "grok-4.7"
 
 
 def test_discover_models_skips_missing_adapters_and_failures():
@@ -163,15 +157,13 @@ def test_discover_models_skips_missing_adapters_and_failures():
         pass
 
     adapters = {
-        "cursor": Adapter([dict(id="auto", label="Auto", description="", efforts=[])]),
-        "grok": Adapter([]),
+        "grok": Adapter([dict(id="kimi-k3", label="kimi-k3", description="", efforts=[])]),
+        "antigravity": Adapter([]),
         "codex": Adapter(error=OSError("no binary")),
         "claude": Bare(),
     }
 
     result = asyncio.run(
-        discover_models(
-            ["cursor", "cursor", "grok", "codex", "claude", "antigravity"], adapters.get
-        )
+        discover_models(["grok", "grok", "antigravity", "codex", "claude"], adapters.get)
     )
-    assert result == {"cursor": adapters["cursor"].rows}
+    assert result == {"grok": adapters["grok"].rows}

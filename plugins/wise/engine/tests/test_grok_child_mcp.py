@@ -276,6 +276,12 @@ def test_auth_path_override_survives_overlay_and_probe(tmp_path):
     overlay = prepare_mcp_overlay(req, child_env(req, env))
     try:
         assert overlay.env["GROK_AUTH_PATH"] == str(credentials)
-        assert asyncio.run(probe_auth("subscription", parent_env=overlay.env))["ok"]
+        # A CLI without `whoami --format json`: the stored login decides.
+        legacy = tmp_path / "legacy-grok"
+        legacy.write_text("#!/bin/sh\nexit 2\n")
+        legacy.chmod(0o755)
+        assert asyncio.run(probe_auth("subscription", bin=str(legacy), parent_env=overlay.env))[
+            "ok"
+        ]
     finally:
         overlay.cleanup()

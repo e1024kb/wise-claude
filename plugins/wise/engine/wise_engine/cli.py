@@ -42,7 +42,7 @@ Commands:
                                exit 1 when a checked provider is missing or logged out
   models [harness...] [--text] [--catalog-only]
                                models per harness: the predefined catalog first, then models the
-                               installed harness reports (`cursor-agent models`, `grok models`),
+                               installed harness reports (`grok models`, `agy models`),
                                each row with source catalog|harness (JSON by default)
   dispatch --harness <h> --prompt-file <path> [--model <id>] [--effort <e>]
            [--mode approval-required|auto|full-access] [--cwd <dir>] [--timeout-s <n>]
@@ -417,7 +417,7 @@ async def main(argv: Sequence[str], io: Io | None = None) -> int:
                 return 0
             host = flag_string(flags, "host")
             if host is None:
-                raise ValueError("--host is required (claude, codex, cursor, grok)")
+                raise ValueError("--host is required (claude, codex, grok)")
             home = flag_string(flags, "home") or io.env.get("HOME") or str(Path.home())
             config = flag_string(flags, "config")
             if config is None and host == "codex" and io.env.get("CODEX_HOME"):

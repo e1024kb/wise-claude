@@ -101,18 +101,18 @@ def test_symlink_upgrade_and_explicit_refresh_after_relocation(tmp_path: Path) -
     active = tmp_path / "active"
     active.symlink_to(first, target_is_directory=True)
     home = tmp_path / "home"
-    apply_plan(plan_setup(plugin_root=active, host="cursor", home=home))
+    apply_plan(plan_setup(plugin_root=active, host="grok", home=home))
     registry = location(home) / "installations.json"
     active.unlink()
     active.symlink_to(second, target_is_directory=True)
-    assert resolve_root(json.loads(registry.read_text()), "cursor").resolve() == second
+    assert resolve_root(json.loads(registry.read_text()), "grok").resolve() == second
     active.unlink()
     with pytest.raises(LaunchError, match="refresh"):
-        resolve_root(json.loads(registry.read_text()), "cursor")
+        resolve_root(json.loads(registry.read_text()), "grok")
     moved = tmp_path / "moved"
     second.rename(moved)
-    apply_plan(plan_setup(plugin_root=moved, host="cursor", home=home))
-    assert resolve_root(json.loads(registry.read_text()), "cursor") == moved
+    apply_plan(plan_setup(plugin_root=moved, host="grok", home=home))
+    assert resolve_root(json.loads(registry.read_text()), "grok") == moved
 
 
 def test_active_metadata_follows_exact_scope_not_newest_cache(tmp_path: Path) -> None:
@@ -248,17 +248,17 @@ def test_jsonc_keeps_unrelated_bytes_and_string_comment_tokens() -> None:
   },
 }
 """
-    result = merge_config("cursor", raw, {"command": "/new", "args": ["mcp"]})
+    result = merge_config("claude", raw, {"command": "/new", "args": ["mcp"]})
     assert b"// important setting" in result
     assert b'"other": {"command": "keep",}, // keep server' in result
     assert b"https://example.test/with/*literal*/" in result
     assert b'"FLAG": "retained"' in result
-    assert merge_config("cursor", result, {"command": "/new", "args": ["mcp"]}) == result
+    assert merge_config("claude", result, {"command": "/new", "args": ["mcp"]}) == result
 
 
 def test_json_insertion_keeps_existing_formatting() -> None:
     raw = b'{/* keep */ "setting" : [1,2,], }'
-    result = merge_config("cursor", raw, {"command": "/new"})
+    result = merge_config("claude", raw, {"command": "/new"})
     assert b'/* keep */ "setting" : [1,2,], ' in result
 
 
@@ -308,7 +308,7 @@ def test_launcher_exports_selected_host_and_replaces_stale_root_override(tmp_pat
     root = installation(tmp_path / "plugin")
     (root / "engine/engine.sh").write_text('printf "%s\\n" "$WISE_HOST" "$WISE_PYTHON"\n')
     home = tmp_path / "home"
-    config = config_path("cursor", home)
+    config = config_path("claude", home)
     config.parent.mkdir(parents=True)
     config.write_text(
         json.dumps(
@@ -317,7 +317,7 @@ def test_launcher_exports_selected_host_and_replaces_stale_root_override(tmp_pat
                     "wise-engine": {
                         "env": {
                             "WISE_PLUGIN_ROOT": "/retired/cache",
-                            "WISE_HOST": "claude",
+                            "WISE_HOST": "codex",
                             "KEEP": "yes",
                         }
                     }
@@ -325,7 +325,7 @@ def test_launcher_exports_selected_host_and_replaces_stale_root_override(tmp_pat
             }
         )
     )
-    plan = plan_setup(plugin_root=root, host="cursor", home=home)
+    plan = plan_setup(plugin_root=root, host="claude", home=home)
     apply_plan(plan)
     entry = json.loads(config.read_text())["mcpServers"]["wise-engine"]
     assert "WISE_PLUGIN_ROOT" not in entry["env"] and entry["env"]["KEEP"] == "yes"
@@ -336,16 +336,16 @@ def test_launcher_exports_selected_host_and_replaces_stale_root_override(tmp_pat
         text=True,
     )
     assert answer.returncode == 0 and answer.stdout.splitlines() == [
-        "cursor",
+        "claude",
         entry["env"]["WISE_PYTHON"],
     ]
     direct = subprocess.run(
-        [entry["command"], "--wise-host", "cursor", "mcp"],
-        env={"PATH": os.environ["PATH"], "HOME": str(home), "WISE_HOST": "claude"},
+        [entry["command"], "--wise-host", "claude", "mcp"],
+        env={"PATH": os.environ["PATH"], "HOME": str(home), "WISE_HOST": "codex"},
         capture_output=True,
         text=True,
     )
-    assert direct.returncode == 0 and direct.stdout.splitlines()[0] == "cursor"
+    assert direct.returncode == 0 and direct.stdout.splitlines()[0] == "claude"
 
 
 def test_setup_repairs_nonexecutable_launcher_and_rollback_restores_mode(tmp_path: Path) -> None:
@@ -370,7 +370,7 @@ def test_automatic_upgrade_preserves_other_hosts_settings_and_history(tmp_path: 
     home = tmp_path / "home"
     custom = home / "custom-codex.toml"
     apply_plan(plan_setup(plugin_root=first, host="codex", home=home, config=str(custom)))
-    apply_plan(plan_setup(plugin_root=first, host="cursor", home=home))
+    apply_plan(plan_setup(plugin_root=first, host="grok", home=home))
     custom.write_text('# user comment\ntheme = "dark"\n' + custom.read_text())
     history = location(home) / "runs/saved/state.json"
     history.parent.mkdir(parents=True)
@@ -378,8 +378,8 @@ def test_automatic_upgrade_preserves_other_hosts_settings_and_history(tmp_path: 
     upgraded = refresh_existing(plugin_root=second, host="codex", home=home)
     assert upgraded["refreshed"] and upgraded["transaction"]
     registry = json.loads((location(home) / "installations.json").read_text())
-    assert registry["default_host"] == "cursor"
-    assert registry["hosts"]["cursor"]["plugin_root"] == str(first)
+    assert registry["default_host"] == "grok"
+    assert registry["hosts"]["grok"]["plugin_root"] == str(first)
     assert registry["hosts"]["codex"]["plugin_root"] == str(second)
     assert "# user comment" in custom.read_text()
     assert history.read_text() == '{"status":"gated"}\n'
@@ -398,13 +398,13 @@ def test_automatic_upgrade_refuses_modified_server(tmp_path: Path) -> None:
     second = installation(tmp_path / "2", "2")
     home = tmp_path / "home"
     with pytest.raises(SetupError, match="explicit setup"):
-        refresh_existing(plugin_root=first, host="cursor", home=home)
-    apply_plan(plan_setup(plugin_root=first, host="cursor", home=home))
-    config = config_path("cursor", home)
+        refresh_existing(plugin_root=first, host="grok", home=home)
+    apply_plan(plan_setup(plugin_root=first, host="grok", home=home))
+    config = config_path("grok", home)
     config.write_text(config.read_text().replace('"mcp"', '"different"'))
     before = config.read_bytes()
     with pytest.raises(SetupError, match="explicit setup"):
-        refresh_existing(plugin_root=second, host="cursor", home=home)
+        refresh_existing(plugin_root=second, host="grok", home=home)
     assert config.read_bytes() == before
 
 
@@ -416,7 +416,7 @@ def test_host_interpreter_selection_survives_other_host_interpreter_removal(tmp_
     first.symlink_to(sys.executable)
     second.symlink_to(sys.executable)
     apply_plan(plan_setup(plugin_root=root, host="codex", home=home, python=str(first)))
-    apply_plan(plan_setup(plugin_root=root, host="cursor", home=home, python=str(second)))
+    apply_plan(plan_setup(plugin_root=root, host="grok", home=home, python=str(second)))
     second.unlink()
     result = subprocess.run(
         [str(location(home) / "bin/wise-engine"), "--wise-host", "codex", "install-root"],
@@ -432,7 +432,7 @@ def test_concurrent_apply_rechecks_preview_after_lock(tmp_path: Path) -> None:
 
     root = installation(tmp_path / "plugin")
     home = tmp_path / "home"
-    plans = [plan_setup(plugin_root=root, host=host, home=home) for host in ("codex", "cursor")]
+    plans = [plan_setup(plugin_root=root, host=host, home=home) for host in ("codex", "grok")]
 
     def apply(plan):
         try:

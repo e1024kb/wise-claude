@@ -179,6 +179,7 @@ PRICES: dict[str, Any] = {
         "cache_write": 0.125,
         "cached_in_input": True,
     },
+    "grok-4.7": {"input": 2, "output": 6, "cache_read": 0.5, "cache_write": 0},
     "grok-4.6": {"input": 2, "output": 6, "cache_read": 0.5, "cache_write": 0},
     "grok-4.5": {"input": 2, "output": 6, "cache_read": 0.3, "cache_write": 0},
     "grok-4.3": {"input": 1.25, "output": 2.5, "cache_read": 0.2, "cache_write": 0},

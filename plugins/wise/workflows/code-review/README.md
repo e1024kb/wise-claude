@@ -53,7 +53,7 @@ choice. It never pushes and never requests a remote review bot
 ## Prerequisites
 
 - `/wise-init` completed at least once (Python 3.11+ for the engine,
-  `claude` logged in; `codex` / `cursor-agent` / `grok` / `agy` logins only when you
+  `claude` logged in; `codex` / `grok` / `agy` logins only when you
   pick them at pre-flight).
 - Run from inside the git repository. For `branch` and `working`,
   check out the branch under review. `<remote>/<base>` must exist (the

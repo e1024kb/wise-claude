@@ -157,9 +157,7 @@ print(json.dumps(result))
 
 
 def plugin_version() -> str:
-    return json.loads((PLUGIN_ROOT / ".claude-plugin/plugin.json").read_text())[
-        "version"
-    ]
+    return json.loads((PLUGIN_ROOT / ".claude-plugin/plugin.json").read_text())["version"]
 
 
 def cmd_path() -> int:
@@ -191,9 +189,7 @@ def cmd_write(payload: str) -> int:
 
 def cmd_refresh_runtime() -> int:
     binary = (
-        os.environ.get("WISE_ENGINE_BASE_PYTHON")
-        or os.environ.get("WISE_PYTHON")
-        or sys.executable
+        os.environ.get("WISE_ENGINE_BASE_PYTHON") or os.environ.get("WISE_PYTHON") or sys.executable
     )
     ready = runtime_readiness(binary)
     if ready is None:
@@ -264,9 +260,7 @@ def cmd_check() -> int:
     ):
         print("INIT:stale:engine")
         return 2
-    if data.get("host") != HOST or data.get("plugin_root") != str(
-        PLUGIN_ROOT.resolve()
-    ):
+    if data.get("host") != HOST or data.get("plugin_root") != str(PLUGIN_ROOT.resolve()):
         print("INIT:stale:host-ownership")
         return 2
     registration = registration_readiness(ready["interpreter"])
@@ -283,16 +277,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--host",
         default=os.environ.get("WISE_HOST"),
-        choices=("claude", "codex", "cursor", "grok"),
+        choices=("claude", "codex", "grok"),
     )
     parser.add_argument("--config")
-    parser.add_argument(
-        "command", choices=("path", "read", "write", "check", "refresh-runtime")
-    )
+    parser.add_argument("command", choices=("path", "read", "write", "check", "refresh-runtime"))
     parser.add_argument("payload", nargs="?")
     args = parser.parse_args(argv)
-    if args.host not in ("claude", "codex", "cursor", "grok"):
-        print("init-registry: select --host or WISE_HOST explicitly", file=sys.stderr)
+    if args.host not in ("claude", "codex", "grok"):
+        hint = " (the cursor host was removed: use grok)" if args.host == "cursor" else ""
+        print(f"init-registry: select --host or WISE_HOST explicitly{hint}", file=sys.stderr)
         return 2
     HOST, CONFIG = args.host, args.config
     REGISTRY_PATH = Path.home() / ".local/share/wise/init" / f"{HOST}.json"

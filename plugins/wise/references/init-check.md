@@ -1,6 +1,6 @@
 # init-check
 
-Use the current conductor host explicitly: `claude`, `codex`, `cursor`, or `grok`.
+Use the current conductor host explicitly: `claude`, `codex`, or `grok`.
 Set `WISE_HOST` from the session, never from installed provider CLIs. Resolve the
 loaded plugin root as described in [host control](workflow-host-control.md).
 Run its guarded `refresh-host` before checking init. An upgrade refresh invalidates

@@ -11,7 +11,6 @@ from .rpc import RpcError, domain_error
 LOGIN_CMDS = {
     "claude": "claude auth login",
     "codex": "codex login",
-    "cursor": "cursor-agent login",
     "grok": "grok login",
     "antigravity": "agy login",
 }

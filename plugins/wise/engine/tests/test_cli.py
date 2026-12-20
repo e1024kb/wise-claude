@@ -60,7 +60,7 @@ def test_help_version_models_and_unknown():
     assert code == 0 and all(r["harness"] == "codex" for r in json.loads(out))
     assert invoke("models", "unknown")[0] == 2
     code, out, _ = invoke("models", "grok", "--text")
-    assert code == 0 and "\t-\t" in out
+    assert code == 0 and "\tlow,medium,high,xhigh\t" in out
 
 
 def test_migration_cli_dry_run_write_backup_and_v2(tmp_path):
@@ -149,9 +149,7 @@ def test_auth_no_installed_harnesses_and_dispatch_usage():
     rows = json.loads(out)
     assert code == 1 and err == ""
     assert all(not row["installed"] and row["login"] == "missing" for row in rows)
-    assert any(
-        row["harness"] == "cursor" and row["login_cmd"] == "cursor-agent login" for row in rows
-    )
+    assert any(row["harness"] == "grok" and row["login_cmd"] == "grok login" for row in rows)
     assert invoke("auth", "unknown")[0] == 2
     assert invoke("auth", "codex", env={"PATH": ""})[0] == 1
     assert invoke("dispatch")[0] == 64
@@ -193,7 +191,7 @@ def test_captured_cli_help_unknown_and_missing_preflight():
             (
                 "  models [harness...] [--text] [--catalog-only]\n"
                 "                               models per harness: the predefined catalog first, then models the\n"
-                "                               installed harness reports (`cursor-agent models`, `grok models`),\n"
+                "                               installed harness reports (`grok models`, `agy models`),\n"
                 "                               each row with source catalog|harness (JSON by default)\n",
                 "  models [harness...] [--text] model catalog per harness: id, label, efforts (JSON by default)\n",
             ),
@@ -224,30 +222,30 @@ def test_authoring_roots_and_roster(tmp_path):
     assert len(rows) == 13 and any(row["name"] == "software-engineer" for row in rows)
 
 
-def test_auth_uses_cursor_adapter_binary_and_selected_provider_exit(tmp_path, monkeypatch):
+def test_auth_uses_adapter_binary_and_selected_provider_exit(tmp_path, monkeypatch):
     from types import SimpleNamespace
     import wise_engine.cli as cli
     import wise_engine.auth as auth
 
-    binary = tmp_path / "cursor-agent"
+    binary = tmp_path / "grok"
     binary.write_text("#!/bin/sh\nexit 0\n")
     binary.chmod(0o700)
-    monkeypatch.setattr(cli, "adapter_lookup", lambda name: SimpleNamespace(bin="cursor-agent"))
+    monkeypatch.setattr(cli, "adapter_lookup", lambda name: SimpleNamespace(bin="grok"))
     calls = []
 
     async def probe(harness, pool, lookup):
         calls.append(harness)
-        return {"ok": True, "login_cmd": "cursor-agent login"}
+        return {"ok": True, "login_cmd": "grok login"}
 
     monkeypatch.setattr(auth, "probe_one", probe)
-    code, out, err = invoke("auth", "cursor", "--json", env={"PATH": str(tmp_path)})
+    code, out, err = invoke("auth", "grok", "--json", env={"PATH": str(tmp_path)})
     assert code == 0 and not err
     assert json.loads(out)[0]["installed"] is True
-    assert calls == ["cursor"]
-    for harness in ("claude", "codex", "cursor", "grok", "antigravity"):
+    assert calls == ["grok"]
+    for harness in ("claude", "codex", "grok", "antigravity"):
         code, out, err = invoke("auth", harness, "--json", env={"PATH": ""})
         assert code == 1 and not json.loads(out)[0]["installed"]
-    assert calls == ["cursor"]
+    assert calls == ["grok"]
 
 
 def test_new_host_control_help_is_explicit():
@@ -289,12 +287,12 @@ def test_refresh_host_route_uses_existing_registration(monkeypatch, tmp_path):
     code, out, err = invoke(
         "refresh-host",
         "--host",
-        "cursor",
+        "grok",
         "--plugin-root",
         "/loaded/plugin",
         env={"HOME": str(tmp_path)},
     )
     assert code == 0 and not err and json.loads(out)["refreshed"]
     assert seen == [
-        {"plugin_root": "/loaded/plugin", "host": "cursor", "home": str(tmp_path), "config": None}
+        {"plugin_root": "/loaded/plugin", "host": "grok", "home": str(tmp_path), "config": None}
     ]

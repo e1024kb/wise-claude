@@ -10,7 +10,7 @@ This does not add prompts to autonomous paths.
 
 Shared routine for the skills that accept `--on`: instead of executing
 their procedure in this conversation, hand it to a headless child of
-any workflow harness (`claude`, `codex`, `cursor`, `grok`, `antigravity`) at a model
+any workflow harness (`claude`, `codex`, `grok`, `antigravity`) at a model
 and effort the user picks. The child runs under the user's own CLI
 login through the engine's adapters — the same path workflow `agent`
 steps take — so permissions, clean env and usage accounting behave
@@ -39,9 +39,11 @@ Grammar, anywhere in `$ARGUMENTS`:
 --on
 ```
 
-- `<harness>` is one of `claude`, `codex`, `cursor`, `grok`, `antigravity`.
+- `<harness>` is one of `claude`, `codex`, `grok`, `antigravity`.
   `gemini` was removed: for that value, print `gemini was removed: use
   antigravity` and stop.
+  `cursor` was removed: for that value, print `cursor was removed: use
+  grok` and stop.
 - `<model>` is a catalog id (or Claude alias); omitted: the harness's
   first catalog entry.
 - `<effort>` is `low|medium|high|xhigh|max`; omitted: no effort flag.
