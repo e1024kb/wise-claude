@@ -1,4 +1,7 @@
-"""Conductor state: setup, ledger, base-branch rule, child briefs, verification.
+"""Conductor state: setup, ledger, base-branch rule, thread briefs, verification.
+
+A thread is a child session that the conductor started. The ledger key `children` and the
+Python names keep the word `child`: stored conductor states use them.
 
 The `/wise-conductor` skill runs in the main conversation and starts one child
 session per ticket or topic. This module holds everything that must outlive the
@@ -39,7 +42,7 @@ REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9#:/._?=&%+-]{0,199}$")
 GIT_REF_RE = re.compile(r"^(?!.*\.\.)(?!/)(?!.*//)[A-Za-z0-9._/-]{1,200}(?<![./])$")
 PLACEHOLDER_RE = re.compile(r"\{([a-z]+)\}")
 CODE_RE = re.compile(r"^C[1-9][0-9]{0,4}$")
-# The reference-code contract every child follows in its reports and messages.
+# The reference-code contract every thread follows in its reports and messages.
 REF_CODES = (
     "Use reference codes in every report and message to the conductor. "
     "Give each finding, decision, question, risk and action a short code: "
@@ -47,7 +50,7 @@ REF_CODES = (
     "Keep each code stable for the whole session and reuse it when you refer to the item again. "
     "Write one item per line, code first."
 )
-# The autonomy contract every child follows: the conductor's request approves the whole run.
+# The autonomy contract every thread follows: the conductor's request approves the whole run.
 AUTONOMY = (
     "Work autonomously from start to end. The user's request to the conductor approves the whole run. "
     "Do not ask the user or the conductor whether to start, open the PR, mark it ready, "
@@ -61,14 +64,14 @@ AUTONOMY = (
     "When the conductor sends a pause message, stop at the next safe point, push your work, "
     "report your state and wait for its next message."
 )
-# The pause rule of a ticket child: a text pause alone does not stop its run.
+# The pause rule of a ticket thread: a text pause alone does not stop its run.
 TICKET_PAUSE = (
     "A pause message from the conductor means: cancel your ticket-auto run with `wise_cancel` "
     "and its run id, so that nothing merges. Then push your work, report the cancelled run id "
     "and wait. On a resume message, rebase on the base branch and start `ticket-auto` again "
     "with the same arguments. It adopts your open PR."
 )
-# Wise messaging between the conductor and a child. `name` is the reserved hub name,
+# Wise messaging between the conductor and a thread. `name` is the reserved hub name,
 # `token` is the one-use token of `wise_comm_invite`.
 COMM_INVITE = "wise_comm_invite"
 COMM_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
@@ -76,7 +79,7 @@ COMM_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 
 def comm_lines(child: Json, comm: Json | None) -> list[str]:
-    """The Wise messaging part of a child brief. Empty when the conductor sent no invite."""
+    """The Wise messaging part of a thread brief. Empty when the conductor sent no invite."""
     if not comm:
         return []
     name, token = str(comm.get("name", "")), str(comm.get("token", ""))
@@ -102,7 +105,7 @@ def comm_lines(child: Json, comm: Json | None) -> list[str]:
         " after each step of your work. A pause, a resume or a"
         " review round can arrive as a `command`: claim it with `wise_comm_claim`, do it, then"
         " answer with `wise_comm_reply`.",
-        '5. To ask another child about overlapping work, call `wise_comm_request(to="session/<its name>", body=...)`'
+        '5. To ask another thread about overlapping work, call `wise_comm_request(to="session/<its name>", body=...)`'
         " when `wise_comm_peers` lists it. Otherwise ask the conductor.",
         "6. When your session intro has the template for a marked block, show each message that"
         " you receive or send as that block.",
@@ -174,9 +177,9 @@ CHILD_FIELDS = {
     "stall_flag",
     "depends_on",
 }
-# The ticket-auto pre-flight answers every child reuses. `worktree`, `input.*`
-# and `step-select` are per child: the payload sets them, a stored copy is dropped.
-# `input.implement_minutes` is the exception: one implement time limit for all children.
+# The ticket-auto pre-flight answers every thread reuses. `worktree`, `input.*`
+# and `step-select` are per thread: the payload sets them, a stored copy is dropped.
+# `input.implement_minutes` is the exception: one implement time limit for all threads.
 ANSWER_ID_RE = re.compile(
     r"^(tuning-scope|input\.implement_minutes|harness\.[a-z0-9_-]+|permissions\.[a-z0-9_-]+|model\.[a-z0-9_-]+|effort\.[a-z0-9_-]+)$"
 )
@@ -190,7 +193,7 @@ T3_TOOL_PREFIXES = ("mcp__t3-code__", "mcp__t3_code__", "t3-code-direct.", "t3-c
 T3_START = "delegate_task"
 T3_MESSAGE = "t3_thread_send"
 FALLBACK_NOTICE = (
-    "Claude Desktop session tools are not available: children run as background "
+    "Claude Desktop session tools are not available: threads run as background "
     "agents or wise engine runs, and the sidebar tree is not shown."
 )
 
@@ -352,7 +355,7 @@ def _pattern_errors(pattern: str) -> list[str]:
 
 
 def validate_answers(answers: Mapping[str, Any]) -> Json:
-    """Keep the ticket-auto tuning, provider and implement time limit answers; drop per-child ids."""
+    """Keep the ticket-auto tuning, provider and implement time limit answers; drop per-thread ids."""
     out: Json = {}
     for key, value in answers.items():
         if not ANSWER_ID_RE.match(key):
@@ -522,7 +525,7 @@ def add_child(state: Json, kind: str, ref: str, title: str = "", /, **fields: An
     if kind == "topic" and not ref.strip():
         raise ConductorError("ref: a topic needs a short label")
     if any(c["ref"] == ref for c in state["children"]):
-        raise ConductorError(f"{ref} already has a child in this conductor")
+        raise ConductorError(f"{ref} already has a thread in this conductor")
     names = {c["name"] for c in state["children"]}
     name, n = child_name(ref), 2
     while name in names:
@@ -555,7 +558,7 @@ def add_child(state: Json, kind: str, ref: str, title: str = "", /, **fields: An
 def update_child(state: Json, ref: str, /, **fields: Any) -> Json:
     child = find_child(state, ref)
     if child is None:
-        raise ConductorError(f"{ref} has no child in this conductor")
+        raise ConductorError(f"{ref} has no thread in this conductor")
     unknown = sorted(set(fields) - CHILD_FIELDS)
     if unknown:
         raise ConductorError(f"unknown ledger fields: {', '.join(unknown)}")
@@ -590,7 +593,7 @@ def _dependencies(state: Json, child: Json, raw: Any) -> list[str]:
     for item in items:
         dep = find_child(state, str(item))
         if dep is None:
-            raise ConductorError(f"depends_on: {item} has no child in this conductor")
+            raise ConductorError(f"depends_on: {item} has no thread in this conductor")
         if dep is child:
             raise ConductorError(f"depends_on: {child['ref']} cannot depend on itself")
         if dep["ref"] not in refs:
@@ -640,7 +643,7 @@ def next_children(state: Json) -> Json:
 
 
 def ticket_auto_payload(state: Json, child: Json, ticket: Json) -> Json:
-    """The exact `wise_run` arguments of one ticket child: every question answered."""
+    """The exact `wise_run` arguments of one ticket thread: every question answered."""
     setup = state["setup"]
     ref = child["ref"]
     if not any(k.startswith(("harness.", "model.")) for k in state.get("answers", {})):
@@ -715,7 +718,7 @@ def build_ticket_brief(
     conductor_session: str = "",
     comm: Json | None = None,
 ) -> str:
-    """The self-contained brief of one ticket child (sections 1-6 of the spec)."""
+    """The self-contained brief of one ticket thread (sections 1-6 of the spec)."""
     setup = state["setup"]
     ref, base = child["ref"], child["base"]
     payload = ticket_auto_payload(state, child, ticket)
@@ -735,9 +738,9 @@ def build_ticket_brief(
         else "Implement the ticket directly in your own worktree with the same quality bar: plan, tests, 3-lens review, PR, CI."
     )
     parts = [
-        f"# Ticket child: {ref}",
+        f"# Ticket thread: {ref}",
         "",
-        "You are a ticket child of a wise conductor session. Work on this one ticket only.",
+        "You are a ticket thread of a wise conductor session: a child session that the conductor started. Work on this one ticket only.",
         "",
         "## 1. Ticket (fetched by the conductor; do not refetch through a subagent)",
         "",
@@ -815,9 +818,9 @@ def build_topic_brief(
     state: Json, child: Json, brief: str, conductor_session: str = "", comm: Json | None = None
 ) -> str:
     parts = [
-        f"# Topic child: {child['title']}",
+        f"# Topic thread: {child['title']}",
         "",
-        "You are a topic child of a wise conductor session. No workflow applies.",
+        "You are a topic thread of a wise conductor session: a child session that the conductor started. No workflow applies.",
         "",
         brief.strip(),
         "",
@@ -910,7 +913,7 @@ def verify_child(state: Json, ref: str, pr: Json, checks: list[Json], threads: l
     """Fold live PR facts into the ledger row; returns the verified view and nudges."""
     child = find_child(state, ref)
     if child is None:
-        raise ConductorError(f"{ref} has no child in this conductor")
+        raise ConductorError(f"{ref} has no thread in this conductor")
     number, head_ref = pr.get("number"), str(pr.get("headRefName", "") or "")
     if child.get("branch") and head_ref and head_ref != child["branch"]:
         raise ConductorError(
@@ -1013,9 +1016,9 @@ def verify_child(state: Json, ref: str, pr: Json, checks: list[Json], threads: l
 REVIEW_INSTRUCTIONS = (
     "Check every finding against the code. For a valid finding, fix it with a test that fails "
     "without the fix, and say so in the reply. For an invalid finding, reply with evidence "
-    "(file, line, behaviour). Then reply on the thread, resolve it, and wait for green CI. "
-    "Do not end your turn while CI runs. Report one line per thread, by its T code: "
-    "fixed (with the test) or invalid (with the evidence), and the thread id you resolved."
+    "(file, line, behaviour). Then reply on the review thread, resolve it, and wait for green CI. "
+    "Do not end your turn while CI runs. Report one line per review thread, by its T code: "
+    "fixed (with the test) or invalid (with the evidence), and the review thread id you resolved."
 )
 
 
@@ -1028,7 +1031,7 @@ def thread_code(state: Json, thread_id: str) -> int:
 
 
 def review_fanout(state: Json, threads_by_pr: Mapping[str, list[Json]]) -> list[Json]:
-    """One message per owning child for every PR that has unresolved threads."""
+    """One message per owning thread for every PR that has unresolved review threads."""
     owners = {str(c["pr"]): c for c in state["children"] if c.get("pr") is not None}
     out = []
     for pr, threads in sorted(
@@ -1044,13 +1047,13 @@ def review_fanout(state: Json, threads_by_pr: Mapping[str, list[Json]]) -> list[
                     "owner": None,
                     "threads": threads,
                     "message": "",
-                    "error": "no child in the ledger owns this PR",
+                    "error": "no thread in the ledger owns this PR",
                 }
             )
             continue
         lines = [
             f"{child['code']} review-comment round for PR {pr} ({child['ref']}): "
-            f"{len(threads)} unresolved thread(s).",
+            f"{len(threads)} unresolved review thread(s).",
             "",
         ]
         for t in threads:
@@ -1059,7 +1062,7 @@ def review_fanout(state: Json, threads_by_pr: Mapping[str, list[Json]]) -> list[
             ids = ", ".join(str(i) for i in t.get("comment_ids", []))
             body = " ".join(str(t.get("body", "")).split())[:400]
             lines.append(
-                f"T{n} thread `{t['thread_id']}` (comments {ids}) at `{where}` "
+                f"T{n} review thread `{t['thread_id']}` (comments {ids}) at `{where}` "
                 f"by {t.get('author') or '?'}: {body}"
             )
         lines += ["", REVIEW_INSTRUCTIONS]
@@ -1102,7 +1105,7 @@ def messaging_state(tools: list[str], env: Mapping[str, str] | None = None) -> J
     has_tools = any(t.strip().endswith(COMM_INVITE) for t in tools)
     settings = read_settings(env)
     paused = str((os.environ if env is None else env).get("WISE_COMM", "")).lower() == "off"
-    # Without `push`, a child gets no message by itself: the conductor then uses the host route.
+    # Without `push`, a thread gets no message by itself: the conductor then uses the host route.
     on = has_tools and not paused and bool(settings.get("enabled")) and bool(settings.get("push"))
     return {"messaging": on, "commands": on and bool(settings.get("commands"))}
 
@@ -1159,7 +1162,7 @@ def _age(seconds: int) -> str:
 def status_table(state: Json, now: int | None = None) -> str:
     now = int(time.time()) if now is None else now
     rows = [
-        "| Code | Group | Child | Kind | Session | Base | PR | State | CI | Threads | Seen |",
+        "| Code | Group | Thread | Kind | Session | Base | PR | State | CI | Review threads | Seen |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c in ordered_children(state):
@@ -1209,7 +1212,7 @@ def human_items(state: Json) -> list[str]:
     return out
 
 
-# -- tracker: background watcher of children and PRs -------------------------
+# -- tracker: background watcher of threads and PRs -------------------------
 
 GH_TIMEOUT = 30
 MAX_FAILED_PASSES = 5
@@ -1246,7 +1249,7 @@ def locked(
 
 
 def mark_seen(state: Json, ref: str, now: int | None = None) -> Json:
-    """A child reported or messaged: reset its stall timer."""
+    """A thread reported or messaged: reset its stall timer."""
     return update_child(state, ref, last_seen=int(time.time()) if now is None else now)
 
 
@@ -1354,7 +1357,7 @@ def apply_facts(state: Json, facts: Mapping[str, Json], now: int | None = None) 
             continue
         after = _snapshot(child)
         if after["head"] and after["head"] != before["head"]:
-            child["last_seen"] = now  # a new push is child activity
+            child["last_seen"] = now  # a new push is thread activity
         events.extend(change_events(before, after, child))
     return events + stall_events(state, now)
 
@@ -1571,8 +1574,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="wise-helpers.py conductor")
     actions = parser.add_subparsers(dest="action", required=True)
 
-    def action(name: str, with_id: bool = True) -> argparse.ArgumentParser:
-        sub = actions.add_parser(name)
+    def action(
+        name: str, with_id: bool = True, aliases: tuple[str, ...] = ()
+    ) -> argparse.ArgumentParser:
+        sub = actions.add_parser(name, aliases=list(aliases))
         if with_id:
             sub.add_argument("--id", required=True)
         sub.add_argument("--cwd", default=".")
@@ -1593,12 +1598,12 @@ def _parser() -> argparse.ArgumentParser:
     sub = action("base")
     sub.add_argument("--default-branch", required=True)
     sub.add_argument("--release", action="append", default=[])
-    sub = action("add-child")
+    sub = action("add-thread", aliases=("add-child",))
     sub.add_argument("--kind", required=True)
     sub.add_argument("--ref", required=True)
     sub.add_argument("--title", default="")
     sub.add_argument("--fields-json")
-    sub = action("update-child")
+    sub = action("update-thread", aliases=("update-child",))
     sub.add_argument("--ref", required=True)
     sub.add_argument("--fields-json", required=True)
     for name in ("payload", "brief"):
@@ -1614,9 +1619,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--ref", required=True)
     sub.add_argument("--pr-json", required=True)
     sub.add_argument("--checks-json", required=True)
-    sub.add_argument("--threads-json", required=True)
+    sub.add_argument("--review-threads-json", "--threads-json", dest="threads_json", required=True)
     sub = action("fanout")
-    sub.add_argument("--threads-json", required=True)
+    sub.add_argument("--review-threads-json", "--threads-json", dest="threads_json", required=True)
     action("seen").add_argument("--ref", required=True)
     action("next")
     sub = action("watch")
@@ -1629,18 +1634,18 @@ def _parser() -> argparse.ArgumentParser:
 def _brief(args: argparse.Namespace, state: Json) -> Any:
     child = find_child(state, args.ref)
     if child is None:
-        raise ConductorError(f"{args.ref} has no child in this conductor")
+        raise ConductorError(f"{args.ref} has no thread in this conductor")
     if bool(args.comm_name) != bool(args.comm_token):
         raise ConductorError("comm: give --comm-name and --comm-token together")
     comm = {"name": args.comm_name, "token": args.comm_token} if args.comm_token else None
     if child["kind"] == "topic":
         if args.action == "payload":
-            raise ConductorError("a topic child runs no workflow")
+            raise ConductorError("a topic thread runs no workflow")
         text = Path(args.brief_file).read_text() if args.brief_file else child["title"]
         return build_topic_brief(state, child, text, args.conductor_session, comm)
     ticket = _read_json(args.ticket_json, {}) or {}
     if ticket.get("ref") and ticket["ref"] != child["ref"]:
-        raise ConductorError(f"ticket {ticket['ref']} does not match child {child['ref']}")
+        raise ConductorError(f"ticket {ticket['ref']} does not match thread {child['ref']}")
     if not child.get("base"):
         raise ConductorError(f"{child['ref']} has no base branch: resolve it first")
     if args.action == "payload":
@@ -1692,10 +1697,10 @@ def _run_state(args: argparse.Namespace, env: Mapping[str, str] | None) -> Any:
         return _brief(args, state)
     if args.action == "set-answers":
         result: Any = set_answers(state, _read_json(args.answers_json, {}) or {})
-    elif args.action == "add-child":
+    elif args.action in ("add-thread", "add-child"):
         fields = _read_json(args.fields_json, {}) or {}
         result = add_child(state, args.kind, args.ref, args.title, **fields)
-    elif args.action == "update-child":
+    elif args.action in ("update-thread", "update-child"):
         result = update_child(state, args.ref, **(_read_json(args.fields_json, {}) or {}))
     elif args.action == "seen":
         result = mark_seen(state, args.ref)

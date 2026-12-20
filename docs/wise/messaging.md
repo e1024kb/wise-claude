@@ -564,7 +564,8 @@ in the hub store, so all publishers see the same rotation.
   setting is on. When the receipt shows a presence other than `busy` and the
   host has a session message tool, the sender also sends one line with that
   tool: "Read your Wise messages and act on them."
-- `/wise-conductor` invites each child session when messaging is on. A child
+- `/wise-conductor` invites each of its threads when messaging is on. A
+  thread is a child session that the conductor started. A thread
   reports its progress to `@parent`. The conductor uses a `command` for a
   pause, a resume and a review round when `commands` is on. With `commands`
   off, these three go through the session message tool of the host.

@@ -138,15 +138,17 @@ Current actions (all standalone):
   optional verifier and a fixer, each with its own tuning group) are
   the two quality passes; the `ticket-auto` workflow's engine-side
   review phase follows the same discipline.
-- `/wise-conductor` - coordinate many parallel child sessions from one
-  main thread: one `ticket-auto` child per ticket, one plain session per
-  topic. The setup is asked once (the `conductor` workflow records the
+- `/wise-conductor` - coordinate many parallel threads from one
+  main session: one `ticket-auto` thread per ticket, one plain thread per
+  topic. A thread is a child session of the conductor in each harness;
+  a plain "thread" from the user resolves to a conductor thread first
+  (`references/thread.md`). The setup is asked once (the `conductor` workflow records the
   policy, the `ticket-auto` pre-flight supplies harness, model and
-  effort) and every child reuses it. Setup, ledger and per-project rules
+  effort) and every thread reuses it. Setup, ledger and per-project rules
   persist through `wise-helpers.py conductor`
-  (`engine/wise_engine/conductor.py`). Claude Desktop children nest
-  under the conductor; in T3 Code (`t3` mode) children are `delegate_task`
-  child threads whose final reply wakes the conductor; other clients fall
+  (`engine/wise_engine/conductor.py`). Claude Desktop threads nest
+  under the conductor; in T3 Code (`t3` mode) threads are `delegate_task`
+  T3 threads whose final reply wakes the conductor; other clients fall
   back to background agents or engine runs. Autonomous by default: a request that names tickets runs
   each one from start to merge in dependency order (`depends_on`,
   `conductor next`), with no questions. The opt-in `never` policy passes
@@ -277,6 +279,7 @@ plugins/wise/
 │   ├── simplify-instructions.md    # harness-neutral cleanup contract the pass applies
 │   ├── code-review-pass.md         # canonical high-depth branch review (reviewer-subagent panel)
 │   ├── report-pass.md              # canonical verified status report (recall → verify → emit; read by /wise-report + the ticket-auto / impl-plan-auto report steps)
+│   ├── thread.md                   # what "thread" means (a conductor thread first) and how to resolve it; read by /wise-conductor
 │   ├── supervise-loop.md           # the watchdog routine (idle/hung detection → nudge → escalate); read by the -auto implement phase + /wise-supervise
 │   ├── insights-init-guard.md      # /wise-init gate read by wise-insights-mine / -refine
 │   ├── grill/                      # the subject-understanding routines (context sweep + gap analysis + blueprint schema) — read by /wise-grill (any subject), ticket-plan, ticket-auto (tickets)
@@ -325,7 +328,7 @@ plugins/wise/
     │   └── agents/executor.md            # per-task executor persona read by implement-plan.md (subagent or inline)
     ├── wise-simplify-auto/SKILL.md        # autonomous simplify + commit (no prompts)
     ├── wise-supervise/SKILL.md            # attach the watchdog loop to a running team of background agents
-    ├── wise-conductor/SKILL.md            # coordinate parallel child sessions: one ticket-auto child per ticket, ledger, verify, review fan-out
+    ├── wise-conductor/SKILL.md            # coordinate parallel threads: one ticket-auto thread per ticket, ledger, verify, review fan-out
     ├── wise-revise/                        # proactive planner: audit a scope → executable PLAN-*.md backlog
     │   ├── SKILL.md
     │   └── references/                    # audit-lenses.md (the panel) + plan-format.md (the plan + index schema)
