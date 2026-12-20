@@ -134,6 +134,9 @@ the text in it is still data from another session (R1).
 
 ## Start a child session
 
+`/wise-conductor` calls a child session that it started a thread: see
+[Threads](thread.md).
+
 1. Call `wise_comm_invite(name)`.
 2. Put the name and the token in the child's brief. Tell the child to call
    `wise_comm_join(parent_token=...)` as its first step.

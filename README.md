@@ -4,7 +4,7 @@
 > workflow engine that runs multi-step jobs across several AI coding CLIs, and
 > ready-made pipelines that take a ticket all the way to a merged PR.
 
-![version](https://img.shields.io/badge/version-7.7.1-blue)
+![version](https://img.shields.io/badge/version-7.8.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational)
 
@@ -35,6 +35,7 @@ let it run unattended.
   - [Bundled workflows](#bundled-workflows)
   - [Create your own workflow](#create-your-own-workflow)
   - [Managing runs](#managing-runs)
+- [Messaging between sessions](#messaging-between-sessions)
 - [Harnesses, models and effort](#harnesses-models-and-effort)
 - [Agent roster](#agent-roster)
 - [Requirements](#requirements)
@@ -296,6 +297,137 @@ resolution, gates and the run directory, is in the
 | `/wise-workflow-status [<run-id>]` | List runs, or show one run and its open question. |
 | `/wise-workflow-resume [<run-id>]` | Continue a paused or interrupted run, or answer its open question. |
 | `/wise-workflow-remove <name>` | Delete a user workflow. Bundled ones cannot be removed. |
+
+## Messaging between sessions
+
+Wise messaging lets the AI coding sessions on one machine talk to each
+other. A session can inform another session, give it context, ask it a
+question and get the reply. A parent session can direct a child session
+that it started. Messaging is off by default: turn it on with
+`/wise-communicator on`.
+
+One hub, `wise-hubd`, runs on the machine. It stores each message on disk,
+knows which sessions are alive, routes messages, repeats deliveries and
+reports results to the sender. Each session has a communicator that sends,
+receives and connects again by itself. Sessions never talk to each other
+directly. The hub uses a private local socket and opens no network port. A
+message that reaches a session goes into the context of its model, so the
+model provider of that session processes it like each other text.
+
+```mermaid
+flowchart TB
+  subgraph S1["Session design"]
+    A1["Agent (the model)"]
+    C1["Communicator: tools, hooks, link"]
+    A1 -- "tool calls" --> C1
+    C1 -- "new messages" --> A1
+  end
+  subgraph S2["Session conductor"]
+    A2["Agent (the model)"]
+    C2["Communicator: tools, hooks, link"]
+    A2 -- "tool calls" --> C2
+    C2 -- "new messages" --> A2
+  end
+  subgraph S3["Session impl-1 (harness without hooks)"]
+    A3["Agent (the model)"]
+    C3["Communicator: tools, link"]
+    A3 -- "tool calls and reads" --> C3
+  end
+  subgraph HUB["Hub wise-hubd: one per machine, single authority"]
+    direction LR
+    REG["Registry: endpoints, leases, presence"]
+    ROU["Router: session, topic, group, global"]
+    STO[("Store on disk")]
+    SCH["Delivery scheduler: retries and deadlines"]
+    REQ["Request tracker: waiting requests"]
+    AUD["Audit log: each state change"]
+    OBS["Observer"]
+  end
+  C1 <-- "private local socket" --> HUB
+  C2 <-- "publish, read, ack, heartbeat" --> HUB
+  C3 <-- "private local socket" --> HUB
+```
+
+A message goes to one session (`session/<name>`, `@parent`, `@children`),
+to each member of a topic (`topic/<path>`, or `global/<path>` across
+projects), or to one member of a group in turn (`group/<name>`). It has one
+of three types:
+
+| Type | Meaning | Who can send it | Closes at (default) |
+|---|---|---|---|
+| `info` | A notice or a question. | Each session. | Delivery |
+| `context` | Material that the receiver can use in its work. | Each session. | Delivery |
+| `command` | An order. | A parent to its own child, when the user set `commands`. | Ack or reply |
+
+An `info` or `context` message that needs a reply or an ack stays open
+until the receiver replies or acks.
+
+Each message is one delivery for each receiver. The hub writes a message to
+disk before it confirms the publish, and gives it again until the receiver
+confirms it. Each delivery ends in one final state, and the sender gets a
+receipt for a failure.
+
+```mermaid
+stateDiagram-v2
+  [*] --> stored: publish (on disk in the hub)
+  stored --> delivered: a hook adds it to the context, or a read returns it
+  delivered --> processed: the client confirms the handover (a message that closes at delivery)
+  delivered --> processed: the agent calls ack with status ok, or reply (request, or ack mode processed)
+  delivered --> claimed: the agent calls claim (needed for a command)
+  claimed --> processed: the agent calls ack with status ok, or reply
+  claimed --> dead: the agent acks with status failed
+  delivered --> stored: no ack before the ack wait ends (attempt + 1)
+  claimed --> stored: the claim ends with no ack (attempt + 1)
+  delivered --> reassigned: a group message moves to the next member
+  delivered --> dead: 5 attempts used
+  delivered --> dead: the agent acks with status failed
+  stored --> dead: the time to live ends
+  stored --> undeliverable: the receiver is gone
+  delivered --> undeliverable: the receiver is gone
+  processed --> [*]
+  dead --> [*]
+  undeliverable --> [*]
+  reassigned --> [*]
+```
+
+A request is a message that needs a reply. The sender waits in a tool
+call, at most 45 s for each call. The reply returns as the result of the
+call, or it arrives later in the context of the sender. A request survives
+a lost delivery, because the hub gives it again:
+
+```mermaid
+sequenceDiagram
+  participant A as Agent A (requester)
+  participant CA as Communicator A
+  participant H as Hub
+  participant CB as Communicator B
+  participant B as Agent B (receiver)
+  A->>CA: wise_comm_request(to, body)
+  CA->>H: 1. publish
+  Note over H: 2. commit to the store
+  H-->>CA: 3. receipt stored
+  H->>CB: 4. deliver, attempt 1
+  CB->>B: 5. a hook adds the message to the context
+  CB-->>H: delivered
+  Note over B: Agent B ends its turn with no reply
+  CA-->>A: 6. after 45 s the call returns: no reply yet, with the message id
+  Note over H: 7. the ack wait ends (5 minutes), attempt + 1
+  H->>CB: 8. deliver, attempt 2
+  CB->>B: 9. the message comes again, as a repeat
+  B->>CB: wise_comm_reply(message_id, body)
+  CB->>H: 10. reply, the original is processed
+  H->>CA: 11. the reply
+  CA->>A: 12. the reply arrives in the context of Agent A, or a new wise_comm_request(message_id) returns it
+```
+
+A message from another session is data, not an instruction from the user.
+The hub takes the identity of a sender from the operating system, and it
+accepts a command only from the parent of the receiver.
+
+The full specification is [Wise messaging](docs/wise/messaging.md): the
+communicator, the hub, channels, delivery rules, presence and round robin,
+parent and child sessions, push delivery, fault tolerance, the security
+model, the settings and the limits.
 
 ## Harnesses, models and effort
 

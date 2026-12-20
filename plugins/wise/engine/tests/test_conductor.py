@@ -217,7 +217,7 @@ def test_ledger_rejects_bad_updates(repo, env, fields, needle):
 def test_duplicate_child_and_same_name(repo, env):
     state = make(repo, env)
     c.add_child(state, "ticket", "PROJ-1")
-    with pytest.raises(c.ConductorError, match="already has a child"):
+    with pytest.raises(c.ConductorError, match="already has a thread"):
         c.add_child(state, "ticket", "PROJ-1")
     assert c.add_child(state, "ticket", "proj_1")["name"] == "proj-1-2"
 
@@ -308,6 +308,7 @@ def test_topic_brief_has_no_workflow(repo, env):
     child = c.add_child(state, "topic", "Investigate X")
     brief = c.build_topic_brief(state, child, "Find why X is slow.", "local_conductor")
     assert "No workflow applies" in brief and "Find why X is slow." in brief
+    assert "# Topic thread: Investigate X" in brief
     assert "ticket-auto" not in brief and "`local_conductor`" in brief
 
 
@@ -354,10 +355,10 @@ def test_messaging_needs_the_tools_and_the_setting(env):
 def test_brief_cli_takes_the_invite_and_refuses_half_of_it(repo, env, capsys):
     make(repo, env)
     base = ["--id", "local_conductor", "--cwd", str(repo)]
-    assert c.cli(["add-child", *base, "--kind", "topic", "--ref", "Look"], env) == 0
+    assert c.cli(["add-thread", *base, "--kind", "topic", "--ref", "Look"], env) == 0
     fields = repo / "f.json"
     fields.write_text('{"comm_name": "look"}')
-    assert c.cli(["update-child", *base, "--ref", "Look", "--fields-json", str(fields)], env) == 0
+    assert c.cli(["update-thread", *base, "--ref", "Look", "--fields-json", str(fields)], env) == 0
     capsys.readouterr()
     token = "-" + "A" * 31  # the hub can make a token that starts with a dash
     brief = ["brief", *base, "--ref", "Look"]
@@ -473,7 +474,7 @@ def test_review_fanout_routes_threads_to_the_owning_child(repo, env):
     assert "`T1`" in first["message"] and "`T2`" in first["message"] and "900" in first["message"]
     # L11: the instruction demands a test that fails without the fix.
     assert "fails without the fix" in first["message"] and "resolve it" in first["message"]
-    assert messages[1]["owner"] is None and "no child" in messages[1]["error"]
+    assert messages[1]["owner"] is None and "no thread" in messages[1]["error"]
     assert c.find_child(state, "PROJ-1")["open_threads"] == 2
 
 
@@ -575,7 +576,7 @@ def test_cli_round_trip(repo, env, tmp_path, monkeypatch, capsys):
     body.write_text(json.dumps(ticket()))
     capsys.readouterr()
     assert run("brief", "--id", "c1", "--ref", "PROJ-1", "--ticket-json", str(body)) == 0
-    assert "# Ticket child: PROJ-1" in capsys.readouterr().out
+    assert "# Ticket thread: PROJ-1" in capsys.readouterr().out
     threads = tmp_path / "threads.json"
     threads.write_text(json.dumps({"5": graphql(thread("T1"))}))
     fields.write_text(json.dumps({"pr": 5}))
@@ -583,8 +584,13 @@ def test_cli_round_trip(repo, env, tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert run("fanout", "--id", "c1", "--threads-json", str(threads)) == 0
     assert json.loads(capsys.readouterr().out)[0]["owner"] == "PROJ-1"
+    assert run("fanout", "--id", "c1", "--review-threads-json", str(threads)) == 0
+    assert json.loads(capsys.readouterr().out)[0]["owner"] == "PROJ-1"
     assert run("status", "--id", "c1") == 0
-    assert "| PROJ-1 |" in capsys.readouterr().out
+    table = capsys.readouterr().out
+    assert "| PROJ-1 |" in table
+    assert "| Code | Group | Thread | Kind |" in table
+    assert "| Review threads |" in table
     assert run("show", "--id", "missing") == 2
     assert "no conductor state" in capsys.readouterr().err
     assert helpers_main(["conductor", "mode", "--tools", "Bash"]) == 0
@@ -958,7 +964,7 @@ def test_thread_codes_stay_the_same_in_later_rounds(repo, env):
     c.review_fanout(state, first)
     second = {"5": c.unresolved_threads(graphql(thread("T-b"), thread("T-c")))}
     message = c.review_fanout(state, second)[0]["message"]
-    assert "\nT2 thread `T-b`" in message and "\nT3 thread `T-c`" in message
+    assert "\nT2 review thread `T-b`" in message and "\nT3 review thread `T-c`" in message
 
 
 def test_briefs_give_the_child_its_code_and_the_contract(repo, env):
@@ -978,7 +984,10 @@ def test_review_round_numbers_threads_by_t_code(repo, env):
     message = c.review_fanout(state, raw)[0]
     assert message["code"] == "C1"
     assert message["message"].startswith("C1 review-comment round for PR 5")
-    assert "\nT1 thread `T-a`" in message["message"] and "\nT2 thread `T-b`" in message["message"]
+    assert (
+        "\nT1 review thread `T-a`" in message["message"]
+        and "\nT2 review thread `T-b`" in message["message"]
+    )
     assert "by its T code" in message["message"]
 
 
@@ -1029,7 +1038,7 @@ def test_a_held_row_resumes_when_the_feedback_ticket_merges(repo, env):
 
 @pytest.mark.parametrize(
     "deps,needle",
-    [(["PROJ-1"], "itself"), (["PROJ-7"], "has no child"), (["PROJ-2"], "cycle")],
+    [(["PROJ-1"], "itself"), (["PROJ-7"], "has no thread"), (["PROJ-2"], "cycle")],
 )
 def test_dependencies_are_validated(repo, env, deps, needle):
     state = make(repo, env)

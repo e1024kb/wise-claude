@@ -5,17 +5,20 @@
      /wise-conductor skill. See CONTRIBUTING.md §9.6 for the
      invariant. -->
 
-A conductor session coordinates many parallel child sessions from one
-main thread. Each child handles one ticket or one topic. The conductor
-and its children send messages in both directions. The user stays in
-the conductor thread for the whole effort, which can last days and
+A conductor session coordinates many parallel threads from one
+main session. Each thread handles one ticket or one topic. A thread is a
+child session in the Claude Code desktop app, a T3 thread in T3 Code, and
+a background agent or an engine run in other clients: see
+[Threads](../../references/thread.md). The conductor
+and its threads send messages in both directions. The user stays in
+the conductor session for the whole effort, which can last days and
 cover dozens of tickets, an epic, or loose topics.
 
 `/wise-conductor` is the entry point. This workflow is its setup: it
 asks the conductor's policy questions once and records them in
 persistent conductor state. It runs no model and changes no file in the
-project. Every ticket child then runs `ticket-auto` with the setup
-fully pre-answered, so no child asks again.
+project. Every ticket thread then runs `ticket-auto` with the setup
+fully pre-answered, so no thread asks again.
 
 ## Design decision
 
@@ -23,16 +26,16 @@ The conductor is a skill that calls `ticket-auto`, plus this small setup
 workflow. It is not a new mode of `ticket-auto` and it does not fork
 `ticket-auto` logic.
 
-- Child sessions, sidebar nesting and session messages belong to the
+- Threads, sidebar nesting and session messages belong to the
   main harness. A headless engine child cannot start or message a Claude
   Desktop session, so the conductor loop must run in the main
   conversation: the `/wise-conductor` skill.
-- `ticket-auto` stays the unit of work for one ticket. Each ticket child
+- `ticket-auto` stays the unit of work for one ticket. Each ticket thread
   starts one `ticket-auto` run with the `wise_run` arguments the
   conductor generates.
 - The conductor is autonomous by default. A request that names tickets
   approves the whole run of each ticket: start, PR, review, fixes and the
-  merge when green. Neither the conductor nor a child asks about these.
+  merge when green. Neither the conductor nor a thread asks about these.
 - `merge_policy: never` is the opt-in policy that keeps a PR unmerged for
   manual review. `pr_state: draft-then-ready` only opens the PR as a draft
   and does not stop the merge. Both reach `ticket-auto` as settled
@@ -46,7 +49,7 @@ workflow. It is not a new mode of `ticket-auto` and it does not fork
 ## When to use
 
 - You work through an epic or a release with many tickets and want one
-  child session per ticket, in parallel.
+  thread per ticket, in parallel.
 - You want to mix ticket work with loose investigation topics and keep
   one ledger of all of it.
 - You want each ticket taken from start to merge without questions, in
@@ -56,7 +59,7 @@ workflow. It is not a new mode of `ticket-auto` and it does not fork
 ## When not to use
 
 - One ticket: run `/wise-workflow-run ticket-auto` directly.
-- You want the epic's children to run as one engine run with a
+- You want the epic's child tickets to run as one engine run with a
   dependency graph: run `ticket-auto` with the epic ref. It fans out
   inside one run.
 
@@ -68,7 +71,7 @@ workflow. It is not a new mode of `ticket-auto` and it does not fork
 - A tracker this session can reach (MCP, CLI or a public URL). The
   conductor fetches every ticket itself (L1).
 - Claude Desktop for the sidebar tree and session messages, or T3 Code
-  for delegated child threads. Other clients use the fallback (below).
+  for delegated T3 threads. Other clients use the fallback (below).
 
 ## Flow
 
@@ -81,10 +84,10 @@ flowchart TD
     R --> S2[ticket-auto pre-flight<br/>harness, permissions, model, effort once]
     S2 --> N[Step 2: plan<br/>dependency order, start the runnable tickets]
     N --> L{loop}
-    L -->|ticket| T[fetch ticket, resolve base,<br/>ledger row, brief, start child]
-    L -->|topic| O[ledger row, brief, start child]
-    L -->|report| V[verify PR: state, draft, base,<br/>CI counts, threads]
-    L -->|check the review comments| F[fan out threads to the owning children]
+    L -->|ticket| T[fetch ticket, resolve base,<br/>ledger row, brief, start thread]
+    L -->|topic| O[ledger row, brief, start thread]
+    L -->|report| V[verify PR: state, draft, base,<br/>CI counts, review threads]
+    L -->|check the review comments| F[fan out review threads to the owning threads]
     L -->|status| ST[verified table + human items]
     L -->|merged| NX[conductor next:<br/>start or resume the unblocked rows]
     L -->|feedback| RP[new ticket, hold dependents,<br/>revisit the plan]
@@ -110,27 +113,27 @@ Defaults come first in every choice.
 | Input | Values | Default | Meaning |
 |---|---|---|---|
 | `conductor_id` | `[A-Za-z0-9._-]`, max 80 | - | The conductor session id (or a short name). The skill sets it. |
-| `conductor_mode` | `desktop` \| `t3` \| `fallback` | `fallback` | Where children run. The skill sets it from the tools it has. |
+| `conductor_mode` | `desktop` \| `t3` \| `fallback` | `fallback` | Where threads run. The skill sets it from the tools it has. |
 | `base_rule` | `default` \| `fixed` \| `release` | `default` | The base branch rule, resolved per ticket (L4). |
 | `base_fixed` | branch name | blank | The fixed base, for `base_rule: fixed`. |
 | `release_field` | field name | `fixVersion` | The ticket's release field, for `base_rule: release`. |
 | `release_pattern` | pattern | `release-{version}` | Release to branch. `{version}` replaces dots with dashes, `{raw}` keeps the value, `{major}` / `{minor}` / `{patch}` pick parts. `26.11.0` maps to `release-26-11-0`. |
 | `release_missing` | `default` \| `stop` | `default` | A ticket without a release value: use the default branch and record it, or hold the ticket. Two different release values hold the ticket. |
 | `merge_policy` | `green` \| `never` | `green` | Merge when CI is green and every review comment is handled, or keep the PR for manual review. |
-| `pr_state` | `ready` \| `draft-then-ready` | `ready` | Ready for review when opened, or draft during the child's run and ready at the end (L7). |
+| `pr_state` | `ready` \| `draft-then-ready` | `ready` | Ready for review when opened, or draft during the thread's run and ready at the end (L7). |
 | `questions` | `none` \| `allowed` | `none` | `none` is fully unattended: every question is pre-answered in the brief (L8). |
 | `overlap` | `follow-base` \| `stop` | `follow-base` | Follow the convention on the base branch, never undo another ticket's fix, record each conflict in an `Overlap` section of the PR body (L9). |
-| `auth_fallback` | `stop` \| `direct` | `stop` | On `AUTH_REQUIRED`: report once and stop that child, or implement directly with the same quality bar (L2). |
+| `auth_fallback` | `stop` \| `direct` | `stop` | On `AUTH_REQUIRED`: report once and stop that thread, or implement directly with the same quality bar (L2). |
 | `tracker_writeback` | `no` \| `yes` | `no` | Post tracker comments or not. |
-| `poll_seconds` | 15 to 3600 | `60` | The tracker checks every child and its PR at this interval. |
-| `stall_minutes` | 1 to 1440 | `15` | A child with no report and no push for this time is stalled. The conductor pings it. |
+| `poll_seconds` | 15 to 3600 | `60` | The tracker checks every thread and its PR at this interval. |
+| `stall_minutes` | 1 to 1440 | `15` | A thread with no report and no push for this time is stalled. The conductor pings it. |
 
 The harness, model and effort for each `ticket-auto` step come from the
 `ticket-auto` pre-flight, asked once in the same setup. "One choice for
 all step groups" is its first option. The skill stores those answers with
-`conductor set-answers`. Per-child answers (`worktree`, `input.*`) are
-never stored: the conductor sets them for each child. The exception is
-`input.implement_minutes`, the implement time limit that every child reuses.
+`conductor set-answers`. Per-thread answers (`worktree`, `input.*`) are
+never stored: the conductor sets them for each thread. The exception is
+`input.implement_minutes`, the implement time limit that every thread reuses.
 
 ## Outputs
 
@@ -141,23 +144,23 @@ never stored: the conductor sets them for each child. The exception is
 
 `<wise-data>` is `$XDG_DATA_HOME/wise`, else `~/.local/share/wise`.
 
-## Child sessions
+## Threads
 
 | Kind | Started when | What it runs |
 |---|---|---|
-| Ticket child | The user names a ticket that the tracker knows (Jira, Linear, GitHub Issues, or any tracker this session can reach) | `ticket-auto` with the setup, fully pre-answered |
-| Topic child | The user asks for a session on any other subject | A plain session with the user's brief, no workflow |
+| Ticket thread | The user names a ticket that the tracker knows (Jira, Linear, GitHub Issues, or any tracker this session can reach) | `ticket-auto` with the setup, fully pre-answered |
+| Topic thread | The user asks for a session on any other subject | A plain session with the user's brief, no workflow |
 
 Both kinds get the same two-way messaging with the conductor.
 
-### Ticket child brief
+### Ticket thread brief
 
 `conductor brief` writes a self-contained brief:
 
 1. The ticket key, title, description and comments, fetched by the
    conductor (L1).
 2. The worktree rules. `ticket-auto` (worktree_mode `new`) fetches
-   `origin/<base>` and adds the worktree itself. A child that implements
+   `origin/<base>` and adds the worktree itself. A thread that implements
    directly first runs `git fetch origin <base>` and
    `git worktree add ../<repo>.<KEY> -b <KEY> origin/<base>` (L3).
 3. The full setup as fixed answers, including the exact `wise_run`
@@ -170,16 +173,16 @@ Both kinds get the same two-way messaging with the conductor.
    policy), a test that fails on the old code for each fix, no end of
    turn while CI runs, and a report of what changed and what was not
    verified by hand (L5, L6, L11, L13).
-6. The autonomy contract, the child's code and the conductor's session id.
-   The child asks nothing about the start, the PR, the review or the
+6. The autonomy contract, the thread's code and the conductor's session id.
+   The thread asks nothing about the start, the PR, the review or the
    merge. It stops and reports only for the stop cases (see Autonomy).
 
 ### `ticket-auto` with the conductor policy
 
-The child's run context carries `decisions.merge_policy` and
+The thread's run context carries `decisions.merge_policy` and
 `decisions.pr_draft`. With `pr_draft: yes` the unit opens the PR with
 `--draft`. With `merge_policy: never` the watch loop runs as usual (CI,
-bot threads, local review per head, fixes) and, at the point where it
+bot review threads, local review per head, fixes) and, at the point where it
 would merge, runs `gh pr ready` (draft PRs only) and ends the unit with
 the verdict `ready`. The worktree is kept. No merge guard can fire on a
 draft, and nothing is merged.
@@ -191,24 +194,24 @@ and the conductor session has the `wise_comm_*` tools, `conductor mode`
 reports `messaging: true`. It needs the `push` setting too, and no
 `WISE_COMM=off`. The conductor then uses the message hub:
 
-1. The conductor calls `wise_comm_invite` for each child (not in fallback
+1. The conductor calls `wise_comm_invite` for each thread (not in fallback
    mode, where a background agent cannot join) and stores the
    reserved name in the row (`comm_name`). `conductor brief --comm-name N
    --comm-token T` adds the join step and the report rules to the brief.
-2. A child sends its run id, its PR URL, each blocker and its result to
+2. A thread sends its run id, its PR URL, each blocker and its result to
    `@parent` while it works. A conductor that is in a turn gets these
    lines in its context at once. An idle conductor gets them at its next
    turn (`wake` is off by default): a tracker line, a user message or the
-   child's turn-end report starts that turn.
+   thread's turn-end report starts that turn.
 3. The conductor sends to `session/<comm_name>`, or to `@children` for
-   all children. With the `commands` setting on, a pause, a resume and a
-   review round go as a `command`, and the child's reply confirms it.
-   With `commands` off they go through the host route, because a child
+   all threads. With the `commands` setting on, a pause, a resume and a
+   review round go as a `command`, and the thread's reply confirms it.
+   With `commands` off they go through the host route, because a thread
    does not make a change for a plain message.
-4. A busy child reads a message when its tool call ends. An idle session
+4. A busy thread reads a message when its tool call ends. An idle session
    does not read a message by itself, so the conductor also sends one
    line through the host route (session message, `t3_thread_send`). A
-   child never waits in a request for an idle conductor: it puts its
+   thread never waits in a request for an idle conductor: it puts its
    question in its turn-end report too.
 5. Each session shows the messages as marked blocks in its chat (the
    `show` setting), so the user can follow the conversation.
@@ -224,18 +227,18 @@ engine child of `ticket-auto` does not join the hub: it reports through
 1. Detection at runtime: `conductor mode --tools <names>` reports
    `desktop` when `mcp__ccd_session__start_session` and a session
    messaging tool are both available. Environment variables are not used.
-2. Each child starts with `mcp__ccd_session__start_session`,
+2. Each thread starts with `mcp__ccd_session__start_session`,
    `initiation: "user_asked"`, so the sidebar shows it nested under the
    conductor session.
-3. Each child gets a short stable name (the lowercased ticket key, for
+3. Each thread gets a short stable name (the lowercased ticket key, for
    example `proj-12`) and a title under 60 characters.
-4. Conductor to child: messages go to the child's `local_...` session id,
+4. Conductor to thread: messages go to the thread's `local_...` session id,
    never to a display name.
-5. Child to conductor: the child's turn-end report reaches the conductor
-   on its own. A blocked child messages the conductor's session id.
-   With Wise messaging on, the child also sends each progress line to
+5. Thread to conductor: the thread's turn-end report reaches the conductor
+   on its own. A blocked thread messages the conductor's session id.
+   With Wise messaging on, the thread also sends each progress line to
    `@parent` (see "Wise messaging" above).
-6. The conductor binds every child PR to its own session (`bind_pr`) as
+6. The conductor binds every thread PR to its own session (`bind_pr`) as
    soon as the PR exists, so its PR panel lists every PR of the effort.
    The client sets the panel order. The status report gives the work
    order (blocked, open, working, merged, closed).
@@ -253,35 +256,35 @@ Researched at `pingdotgg/t3code@7ddc81d6`. Not tested live yet.
    `t3-code.<tool>`). `t3` wins over `desktop`. Under Codex,
    `delegate_task` and `t3_thread_wait` exist only as
    `t3-code-direct.<tool>`.
-2. Each child starts with `delegate_task`, `mode: "async"` and
+2. Each thread starts with `delegate_task`, `mode: "async"` and
    `isolation: "shared"`. `ticket-auto` makes the worktree, because
-   `delegate_task` cannot pick a base branch. The child inherits the
+   `delegate_task` cannot pick a base branch. The thread inherits the
    conductor's provider and model.
-3. The ledger row stores the child thread id as `session_id` and the
-   task id as `task_id`. A send to a finished child starts a new task, so
+3. The ledger row stores the T3 thread id as `session_id` and the
+   task id as `task_id`. A send to a finished thread starts a new task, so
    the conductor records the new `task_id`.
-4. Conductor to child: `t3_thread_send` to the child thread id, with
+4. Conductor to thread: `t3_thread_send` to the T3 thread id, with
    `mode: "auto"`.
-5. Child to conductor: the child's final reply wakes the conductor thread.
-   The conductor does not poll a running child. A child question also
+5. Thread to conductor: the thread's final reply wakes the conductor session.
+   The conductor does not poll a running thread. A thread question also
    wakes it. The conductor answers with `t3_pending_request`.
-6. The stall check reads `task_status`. `task_cancel` stops only the child
-   thread. A pause cancels the child's `ticket-auto` run with `wise_cancel`
+6. The stall check reads `task_status`. `task_cancel` stops only the T3
+   thread. A pause cancels the thread's `ticket-auto` run with `wise_cancel`
    and its `run_id` before the row becomes `held`.
 7. The conductor does not call `link_pull_request`, because that tool
-   links the PR to the conductor thread and settles the thread on merge.
+   links the PR to the conductor session and settles it on merge.
 
 ## Fallback behavior
 
 Outside Claude Desktop and T3 Code (plain CLI, other harnesses) the conductor prints
-once that the sidebar tree is not available. Children run as background
+once that the sidebar tree is not available. Threads run as background
 agents (named after the ledger row) or as `ticket-auto` engine runs
 started from `conductor payload`. The ledger, the briefs, verification,
 the status report and the review-comment round stay the same.
 
 ## Conductor duties
 
-- Ledger: one row per child with ticket or topic, session id and name,
+- Ledger: one row per thread with ticket or topic, session id and name,
   worktree, branch, base branch, PR number, state (`queued`, `starting`,
   `running`, `waiting`, `held`, `ready`, `merged`, `closed`, `failed`),
   dependencies (`depends_on`), last verified CI result, open review
@@ -292,21 +295,21 @@ the status report and the review-comment round stay the same.
   first green run on a base records its job names, so a later run that
   drops a job is `incomplete` (L5). A draft with pending CI gets a nudge
   (L6). A merge under the never policy is a warning.
-- Review-comment round: `conductor fanout` turns the unresolved threads of
-  every open PR into one message per owning child, with thread ids and
+- Review-comment round: `conductor fanout` turns the unresolved review threads of
+  every open PR into one message per owning thread, with review thread ids and
   comment ids, and the instruction to check each finding, fix valid ones
   with a test that fails without the fix, reply with evidence on invalid
-  ones, resolve the thread and wait for green CI (L10, L11).
+  ones, resolve the review thread and wait for green CI (L10, L11).
 - Reference codes: every ledger row has a stable code (`C1`, `C2`, ...)
   that never changes. The status table, the tracker events and every
-  message carry it. Items that need a human are `N1`, `N2`. Each child
-  brief gives the child its code and the reference-code contract. The
-  child codes its findings, decisions, questions, risks and actions
+  message carry it. Items that need a human are `N1`, `N2`. Each thread
+  brief gives the thread its code and the reference-code contract. The
+  thread codes its findings, decisions, questions, risks and actions
   (`F1`, `D1`, `Q1`, `R1`, `A1`). It answers review threads by `T` code.
-- Status report: a table of all children with the verified state, then
+- Status report: a table of all threads with the verified state, then
   the items that need a human: manual QA, decisions, cleanup (L13). The
   rows are in work order: `blocked` (CI red or incomplete, merge conflict,
-  wrong base, failed child), `open` (waiting for CI, review or merge),
+  wrong base, failed thread), `open` (waiting for CI, review or merge),
   `working` (no PR yet), `queued` (not started or held), `merged`,
   `closed`.
 - Autonomy: a request that names tickets is the approval for each whole
@@ -331,12 +334,12 @@ the status report and the review-comment round stay the same.
   confirm that the result meets the initial requirements. This check
   never holds other work.
 - Tracker: `conductor watch` runs in the background for the whole effort.
-  Each `poll_seconds` it fetches every open PR and finds the PR of a child
+  Each `poll_seconds` it fetches every open PR and finds the PR of a thread
   branch that has none yet. It folds the facts into the ledger and prints
   one `EVENT` line for each change: PR opened, ready, merged or closed, CI
-  change, merge conflict, new review threads, and a child that is stalled.
+  change, merge conflict, new review threads, and a thread that is stalled.
   The conductor reacts to each line, tells the user, and pings a stalled
-  child for its progress. Child reports and messages still reach the
+  thread for its progress. Thread reports and messages still reach the
   conductor directly, and `conductor seen` resets the stall timer.
 - Tracker guards: every `gh` call has a 30-second timeout. A heartbeat
   file records each pass. A second watcher of the same conductor exits.
@@ -350,20 +353,20 @@ the status report and the review-comment round stay the same.
 
 Each lesson is a requirement. The code in brackets says where it applies.
 
-- **L1 [ticket child]**: A subagent inside `ticket-auto` could not reach
+- **L1 [ticket thread]**: A subagent inside `ticket-auto` could not reach
   the tracker connector. The conductor fetches the ticket and passes the
   full text (comments included) into the run context.
-- **L2 [ticket child]**: `ticket-auto` failed with `AUTH_REQUIRED` when the
+- **L2 [ticket thread]**: `ticket-auto` failed with `AUTH_REQUIRED` when the
   harness CLI was not logged in. The conductor runs the pre-flight check
-  before it starts children. `auth_fallback` chooses stop or direct.
-- **L3 [worktree]**: A child forked from a session in a plain checkout
+  before it starts threads. `auth_fallback` chooses stop or direct.
+- **L3 [worktree]**: A thread forked from a session in a plain checkout
   shares that checkout. Every ticket gets its own worktree from a freshly
   fetched remote base. Nothing touches the user's main checkout.
 - **L4 [base branch]**: Tickets in one effort can target different release
   branches. The base is resolved per ticket.
 - **L5 [CI]**: The CI provider sometimes drops jobs. "No failures" is not
   green: the expected jobs must have run.
-- **L6 [child lifecycle]**: Children ended their turn with CI pending and
+- **L6 [thread lifecycle]**: Threads ended their turn with CI pending and
   the PR in draft. The brief forbids it, and the conductor nudges.
 - **L7 [merge]**: `ticket-auto` merged by default. Under never-merge the PR
   stays a draft during the run and becomes ready at the end.
@@ -371,7 +374,7 @@ Each lesson is a requirement. The code in brackets says where it applies.
   including overlap and ambiguous scope. Defaults are recorded in the PR
   body.
 - **L9 [overlap]**: Tickets of one epic touch the same components. The
-  child searches the tracker and the base history first, follows what is
+  thread searches the tracker and the base history first, follows what is
   merged, and records conflicts in an `Overlap` section.
 - **L10 [review]**: Bot reviewers found real bugs after green CI. The
   review-comment round is a core feature.
@@ -379,7 +382,7 @@ Each lesson is a requirement. The code in brackets says where it applies.
   worthless. Each fix's test must fail on the old code.
 - **L12 [state]**: Long efforts outlive the context window. Setup, ledger
   and per-project rules live in persistent state.
-- **L13 [manual QA]**: Children cannot do manual keyboard, zoom or
+- **L13 [manual QA]**: Threads cannot do manual keyboard, zoom or
   screen-reader checks. Every report names what was not verified by hand,
   and the status report carries those items.
 
@@ -395,6 +398,6 @@ Each lesson is a requirement. The code in brackets says where it applies.
 ## Related
 
 - [`/wise-conductor`](../../skills/wise-conductor/SKILL.md): the procedure.
-- [`ticket-auto`](../ticket-auto/README.md): the unit of work of each ticket child.
+- [`ticket-auto`](../ticket-auto/README.md): the unit of work of each ticket thread.
 - [`/wise-workflow-run`](../../skills/wise-workflow-run/SKILL.md): pre-flight, ticket fetch and the wait loop the skill reuses.
 - [Workflow reference](../../../../docs/wise/workflows.md).

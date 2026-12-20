@@ -2,8 +2,8 @@ version: 2
 name: conductor
 description: >-
   Setup of a /wise-conductor session. A conductor coordinates many parallel
-  child sessions from one main thread: one ticket-auto run per ticket child,
-  one plain session per topic child. This workflow asks the conductor's
+  threads from one main session: one ticket-auto run per ticket thread,
+  one plain session per topic thread. This workflow asks the conductor's
   policy questions once (base branch rule, merge policy, PR state, questions,
   overlap, auth fallback, tracker write-back) and records them, with the
   ledger, in persistent conductor state. It runs no model and changes no
@@ -30,7 +30,7 @@ inputs:
     from-context: decisions.conductor_id
     validate: "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
   - name: conductor_mode
-    prompt: "Where do children run? (desktop: Claude Desktop child sessions, nested in the sidebar | t3: T3 Code delegated child threads | fallback: background agents or wise engine runs)"
+    prompt: "Where do threads run? (desktop: Claude Desktop child sessions, nested in the sidebar | t3: T3 Code threads | fallback: background agents or wise engine runs)"
     default: fallback
     validate: "^(desktop|t3|fallback)$"
   - name: base_rule
@@ -55,11 +55,11 @@ inputs:
     default: green
     validate: "^(green|never)$"
   - name: pr_state
-    prompt: "PR state during the run? (ready: ready for review when opened | draft-then-ready: draft until the child ends, then ready for review)"
+    prompt: "PR state during the run? (ready: ready for review when opened | draft-then-ready: draft until the thread ends, then ready for review)"
     default: ready
     validate: "^(ready|draft-then-ready)$"
   - name: questions
-    prompt: "Questions during the run? (none: fully unattended, every question pre-answered | allowed: children may ask the conductor)"
+    prompt: "Questions during the run? (none: fully unattended, every question pre-answered | allowed: threads may ask the conductor)"
     default: none
     validate: "^(none|allowed)$"
   - name: overlap
@@ -67,19 +67,19 @@ inputs:
     default: follow-base
     validate: "^(follow-base|stop)$"
   - name: auth_fallback
-    prompt: "A child's ticket-auto run fails with AUTH_REQUIRED? (stop: report it once and stop that child | direct: the child implements directly with the same quality bar)"
+    prompt: "A thread's ticket-auto run fails with AUTH_REQUIRED? (stop: report it once and stop that thread | direct: the thread implements directly with the same quality bar)"
     default: stop
     validate: "^(stop|direct)$"
   - name: tracker_writeback
-    prompt: "Post tracker comments? (no: write nothing to the tracker | yes: children may comment)"
+    prompt: "Post tracker comments? (no: write nothing to the tracker | yes: threads may comment)"
     default: "no"
     validate: "^(no|yes)$"
   - name: poll_seconds
-    prompt: "How often does the tracker check every child and PR, in seconds? (15 to 3600)"
+    prompt: "How often does the tracker check every thread and PR, in seconds? (15 to 3600)"
     default: "60"
     validate: "^[0-9]{2,4}$"
   - name: stall_minutes
-    prompt: "After how many minutes without a report or a push is a child stalled and pinged? (1 to 1440)"
+    prompt: "After how many minutes without a report or a push is a thread stalled and pinged? (1 to 1440)"
     default: "15"
     validate: "^[0-9]{1,4}$"
 
