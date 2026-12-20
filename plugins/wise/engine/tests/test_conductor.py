@@ -308,6 +308,7 @@ def test_topic_brief_has_no_workflow(repo, env):
     child = c.add_child(state, "topic", "Investigate X")
     brief = c.build_topic_brief(state, child, "Find why X is slow.", "local_conductor")
     assert "No workflow applies" in brief and "Find why X is slow." in brief
+    assert "# Topic thread: Investigate X" in brief
     assert "ticket-auto" not in brief and "`local_conductor`" in brief
 
 
@@ -583,8 +584,13 @@ def test_cli_round_trip(repo, env, tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert run("fanout", "--id", "c1", "--threads-json", str(threads)) == 0
     assert json.loads(capsys.readouterr().out)[0]["owner"] == "PROJ-1"
+    assert run("fanout", "--id", "c1", "--review-threads-json", str(threads)) == 0
+    assert json.loads(capsys.readouterr().out)[0]["owner"] == "PROJ-1"
     assert run("status", "--id", "c1") == 0
-    assert "| PROJ-1 |" in capsys.readouterr().out
+    table = capsys.readouterr().out
+    assert "| PROJ-1 |" in table
+    assert "| Code | Group | Thread | Kind |" in table
+    assert "| Review threads |" in table
     assert run("show", "--id", "missing") == 2
     assert "no conductor state" in capsys.readouterr().err
     assert helpers_main(["conductor", "mode", "--tools", "Bash"]) == 0

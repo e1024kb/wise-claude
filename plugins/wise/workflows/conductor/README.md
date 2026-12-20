@@ -27,7 +27,7 @@ workflow. It is not a new mode of `ticket-auto` and it does not fork
 `ticket-auto` logic.
 
 - Threads, sidebar nesting and session messages belong to the
-  main harness. A headless engine thread cannot start or message a Claude
+  main harness. A headless engine child cannot start or message a Claude
   Desktop session, so the conductor loop must run in the main
   conversation: the `/wise-conductor` skill.
 - `ticket-auto` stays the unit of work for one ticket. Each ticket thread
@@ -219,7 +219,7 @@ reports `messaging: true`. It needs the `push` setting too, and no
 A message is a claim. The conductor still verifies each PR on GitHub. The
 conductor never changes the messaging settings. With `messaging: false`
 the conductor works as before, through the host route only. A headless
-engine thread of `ticket-auto` does not join the hub: it reports through
+engine child of `ticket-auto` does not join the hub: it reports through
 `wise_report`, and the session that conducts the run relays what matters.
 
 ## Claude Desktop behavior
@@ -268,7 +268,7 @@ Researched at `pingdotgg/t3code@7ddc81d6`. Not tested live yet.
 5. Thread to conductor: the thread's final reply wakes the conductor session.
    The conductor does not poll a running thread. A thread question also
    wakes it. The conductor answers with `t3_pending_request`.
-6. The stall check reads `task_status`. `task_cancel` stops only the thread
+6. The stall check reads `task_status`. `task_cancel` stops only the T3
    thread. A pause cancels the thread's `ticket-auto` run with `wise_cancel`
    and its `run_id` before the row becomes `held`.
 7. The conductor does not call `link_pull_request`, because that tool

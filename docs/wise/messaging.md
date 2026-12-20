@@ -209,7 +209,7 @@ a tool returns `PAUSED`.
 
 | Component | Function | Rules |
 |---|---|---|
-| Registry | Holds one record for each endpoint: name, role, harness, session id, owner process, project, parent, state. | The hub sets the identity. A caller cannot name another session as itself. |
+| Registry | Holds one record for each endpoint: name, role, harness, session id, owner process, project, parent, state. | The hub sets the identity from the caller process. A caller cannot name a session of another process as itself. |
 | Lease manager | Moves endpoints between presence states when contact arrives or stops. | See [section 10](#10-presence-and-round-robin). |
 | Router | Turns one message into deliveries. Direct: one. Topic: one for each member, plus the observed copies. Group: one, to the next healthy member. | An unknown address returns an error to the sender at once. |
 | Store | Keeps endpoints, subscriptions, messages, deliveries, receipts and the audit log on disk. | The hub commits a message and its deliveries before it answers the publish call. One backup each hour. Leases stay in memory. |
@@ -309,7 +309,7 @@ stateDiagram-v2
   stored --> delivered: a hook adds it to the context, or a read returns it
   delivered --> processed: the client confirms the handover (a message that closes at delivery)
   delivered --> processed: the agent calls ack with status ok, or reply (request, or ack mode processed)
-  delivered --> claimed: the agent calls claim (commands only)
+  delivered --> claimed: the agent calls claim (needed for a command)
   claimed --> processed: the agent calls ack with status ok, or reply
   claimed --> dead: the agent acks with status failed
   delivered --> stored: no ack before the ack wait ends (attempt + 1)
@@ -607,7 +607,7 @@ puts the message in front of the model.
 | `Stop` (wake watcher) | Only with the `wake` setting: waits while the session is idle and wakes it for a new message. |
 | `StopFailure` | Marks the session `idle`. It never holds the session. |
 | `SessionEnd` | For a clear, a resume or a compaction, keeps the endpoint. For a real exit, starts the 10-minute wait before `gone`. |
-| `SubagentStart`, `PreToolUse` | Keep the communicator in the main session. A subagent cannot send, ack, claim or reply. |
+| `SubagentStart`, `PreToolUse` | Keep the communicator tools in the main session. A subagent cannot send, ack, claim or reply with the tools. |
 
 Each hook has a hard time budget: 150 ms to connect, 0.3 s for a call (1 s
 at `Stop`, 2.5 s at `SessionStart`) and 0.3 s to confirm the result. A hook
@@ -685,7 +685,7 @@ lines detect a failure.
 The observer stops only a wake watcher, and only a process that the hub
 itself recorded from a connection. Before it stops the process, it checks
 the process id, the start time and the command line. It does nothing for 90
-seconds after a hub start or a time gap. It never stops a harness process,
+seconds after a hub start. It never stops a harness process,
 a tool process or a workflow child.
 
 ## 14. Security model
@@ -703,9 +703,10 @@ such a process. It defends a session against text from another session.
   not from the call. The identity is the first parent process that is not
   a shell or a launcher, with its start time. The hooks, the tool process
   and the command line of one session thus have the same identity. A caller
-  cannot name another session as itself. A session id is not a credential.
-  When one process runs more than one session, the hub asks for the session
-  id (`SESSION_ID_NEEDED`).
+  cannot name a session of another process as itself. A session id is not a
+  credential. When one process runs more than one session, the hub asks for
+  the session id (`SESSION_ID_NEEDED`), and that id selects the session.
+  The hub cannot tell the sessions of one process apart in another way.
 - S3. Each value that another session wrote (a body, a preview of an
   observed message, an ack note, a file path) arrives inside a tag with a
   random part for each render. This applies to the hook path, to each
@@ -722,8 +723,10 @@ such a process. It defends a session against text from another session.
   rules. An action that needs a confirmation of the user still needs it.
 - S6. `wake` and `commands` are off by default, because they let a session
   start work in another session.
-- S7. Topics and groups are scoped to one project. Only `global/...`
-  crosses projects, and it takes no file part. `global_allow` can limit the
+- S7. Topics and groups are scoped to one project. A `global/...` channel
+  crosses projects, and it takes no file part. A direct message crosses
+  projects only between a parent and its child, and between two sessions
+  that share a global channel. `global_allow` can limit the
   global channels.
 - S8. A file part must be a file inside the project of the sender, of at
   most 32 MiB. The hub stores its path, size and hash, not its content.
@@ -732,11 +735,13 @@ such a process. It defends a session against text from another session.
   loop.
 - S10. A child that the workflow engine started and a session with
   `WISE_COMM=off` do not join: not through the hooks, the tools or the
-  session commands of the command line. A subagent cannot use the
-  communicator.
+  session commands of the command line. The hooks keep a subagent
+  from the communicator tools. The command line has no such check: there
+  the rule is part of the session contract.
 - S11. Data at rest. The audit log holds ids, sizes and states, never
   bodies. A body stays 24 hours after its message closes. `comm purge`
-  deletes all bodies, also in the backup. A pattern check at publish warns
+  deletes all bodies, also in the backup. The note of an ack (at most 500
+  characters) stays in the store, and `comm purge` does not delete it. A pattern check at publish warns
   the sender about a possible secret. The session contract says: do not
   send secrets or personal data.
 - S12. User control. Messaging is off until the user turns it on.
@@ -745,8 +750,9 @@ such a process. It defends a session against text from another session.
 
 ## 15. Settings
 
-`comm on`, `comm off` and `comm set` write the settings. Only the user
-changes them.
+`comm on`, `comm off` and `comm set` write the settings. The session
+contract says that only the user changes them. The hub does not check who
+runs these commands.
 
 | Key | Default | Meaning |
 |---|---|---|

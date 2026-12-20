@@ -373,7 +373,7 @@ stateDiagram-v2
   stored --> delivered: a hook adds it to the context, or a read returns it
   delivered --> processed: the client confirms the handover (a message that closes at delivery)
   delivered --> processed: the agent calls ack with status ok, or reply (request, or ack mode processed)
-  delivered --> claimed: the agent calls claim (commands only)
+  delivered --> claimed: the agent calls claim (needed for a command)
   claimed --> processed: the agent calls ack with status ok, or reply
   claimed --> dead: the agent acks with status failed
   delivered --> stored: no ack before the ack wait ends (attempt + 1)
