@@ -155,7 +155,7 @@ is installed; a logged-out one is offered with its login command in the
 option). Once all harness choices are settled, it asks
 `permissions.<harness>` once per selected or fallback provider
 (`Bypass permissions`, `Auto`, `Approval required`; one question per
-provider in the order claude, codex, cursor, grok, antigravity), then model and
+provider in the order claude, codex, grok, antigravity), then model and
 effort as a chain, group by group: the first group's `model.<group>` alone
 (every predefined catalog entry first, then every extra model the installed
 harness reported, each option tagged `source: catalog|harness`), then on every
@@ -215,7 +215,7 @@ the shared overflow layout: with a custom-answer box (Claude Code) the first
 host `cap - 1` entries plus `More…` paged with `Back`, never an entry left
 unreachable, following the
 [long option list rule](../../references/workflow-host-control.md#long-option-lists).
-Harness options arrive in the order claude, codex, cursor, grok, antigravity (the
+Harness options arrive in the order claude, codex, grok, antigravity (the
 group's default first); keep it. Never turn a
 selection into a text-only prompt merely because this host lacks multi-select.
 Codex Desktop currently advertises MCP elicitation but can immediately decline

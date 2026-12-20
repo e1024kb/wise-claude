@@ -37,7 +37,7 @@ for line in sys.stdin:
 
 
 def native_binary(host: str) -> str:
-    name = {"claude": "claude", "codex": "codex", "cursor": "cursor-agent", "grok": "grok"}[host]
+    name = {"claude": "claude", "codex": "codex", "grok": "grok"}[host]
     executable = shutil.which(name)
     if not executable and host == "grok":
         candidate = Path.home() / ".grok/bin/grok"
@@ -72,13 +72,12 @@ def prepare(tmp_path: Path, host: str) -> tuple[Path, dict[str, str]]:
     return home, env
 
 
-@pytest.mark.parametrize("host", ["claude", "cursor", "grok"])
+@pytest.mark.parametrize("host", ["claude", "grok"])
 def test_native_cli_loads_managed_registration(tmp_path: Path, host: str) -> None:
     executable = native_binary(host)
     home, env = prepare(tmp_path, host)
     args = {
         "claude": ["mcp", "get", "wise-engine"],
-        "cursor": ["mcp", "list-tools", "wise-engine"],
         "grok": ["mcp", "doctor", "wise-engine", "--json"],
     }[host]
     result = subprocess.run(
@@ -89,8 +88,6 @@ def test_native_cli_loads_managed_registration(tmp_path: Path, host: str) -> Non
     assert captures and all("protocolVersion" in capture for capture in captures)
     if host == "claude":
         assert "elicitation" in captures[-1]["capabilities"]
-    if host == "cursor":
-        assert captures[-1]["capabilities"]["elicitation"]["form"] == {}
 
 
 def test_codex_native_app_server_lists_and_calls_without_model_turn(tmp_path: Path) -> None:

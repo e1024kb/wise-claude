@@ -154,9 +154,9 @@ def test_caps_backoff_project(tmp_path):
     config = tmp_path / "engine.json"
     assert load_caps(str(config))["global"] == 4
     config.write_text('{"concurrency":{"global":3,"claude":1,"codex":0,"grok":true}}')
-    assert load_caps(str(config), {"harness": {"cursor": 2}}) == {
+    assert load_caps(str(config), {"harness": {"antigravity": 2}}) == {
         "global": 3,
-        "harness": {"claude": 1, "codex": 1, "cursor": 2, "antigravity": 1, "grok": 1},
+        "harness": {"claude": 1, "codex": 1, "antigravity": 2, "grok": 1},
     }
     assert [default_backoff_ms(n) for n in range(1, 8)] == [
         60000,
@@ -734,7 +734,7 @@ class Held:
             done.set_result(schema_answer(req))
 
 
-@pytest.mark.parametrize("harness", ["claude", "codex", "cursor", "antigravity", "grok"])
+@pytest.mark.parametrize("harness", ["claude", "codex", "antigravity", "grok"])
 def test_dispatch_relay_questions_and_result(tmp_path, harness):
     async def scenario():
         held = Held()

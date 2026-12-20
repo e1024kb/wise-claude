@@ -4,7 +4,6 @@ from ..adapter_types import Adapter, AgentHandle, EventCallback, Json
 from .antigravity import antigravity_adapter, start_antigravity
 from .claude import claude_adapter, start_claude
 from .codex import codex_adapter, start_codex
-from .cursor import cursor_adapter, start_cursor
 from .grok import grok_adapter, start_grok
 
 ADAPTERS: dict[str, Adapter] = {
@@ -12,7 +11,6 @@ ADAPTERS: dict[str, Adapter] = {
     for adapter in (
         claude_adapter,
         codex_adapter,
-        cursor_adapter,
         grok_adapter,
         antigravity_adapter,
     )
@@ -20,7 +18,6 @@ ADAPTERS: dict[str, Adapter] = {
 STARTERS = dict(
     claude=start_claude,
     codex=start_codex,
-    cursor=start_cursor,
     grok=start_grok,
     antigravity=start_antigravity,
 )

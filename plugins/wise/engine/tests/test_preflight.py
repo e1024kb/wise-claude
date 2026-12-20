@@ -68,7 +68,7 @@ def test_bundled_snapshot():
 
 def test_stage_order_and_explicit_answers():
     defn = definition()
-    ready = {"harnesses": ["claude", "codex", "cursor", "grok", "antigravity"]}
+    ready = {"harnesses": ["claude", "codex", "grok", "antigravity"]}
     assert ids(p.build_questionary(defn, ready)) == [
         "worktree",
         "tuning-scope",
@@ -85,7 +85,7 @@ def test_stage_order_and_explicit_answers():
     harness_q = next(q for q in stage["questions"] if q["id"] == "harness.analyze-design")
     assert harness_q["label"] == "Which harness runs: Design spec?"
     # default first, then the canonical picker order, not the caller's order
-    shuffled = {"harnesses": ["antigravity", "grok", "cursor", "codex", "claude"]}
+    shuffled = {"harnesses": ["antigravity", "grok", "codex", "claude"]}
     for ctx in (ready, shuffled):
         q = next(
             q
@@ -95,7 +95,6 @@ def test_stage_order_and_explicit_answers():
         assert [o["value"] for o in q["options"]] == [
             "claude",
             "codex",
-            "cursor",
             "grok",
             "antigravity",
         ]
@@ -165,14 +164,21 @@ def test_model_options_carry_source_and_accept_harness_reported_models():
     stage = p.build_questionary(defn, ctx, answer)
     question = next(q for q in stage["questions"] if q["id"] == "model.analyze-design")
     assert [(o["value"], o["source"]) for o in question["options"]] == [
+        ("grok-4.7", "catalog"),
         ("grok-4.6", "catalog"),
+        ("composer-2.5", "catalog"),
         ("grok-4.5", "catalog"),
         ("grok-5", "harness"),
     ]
-    assert question["default"] == "grok-4.6"
-    # without the discovery the two-entry grok catalog still asks
+    assert question["default"] == "grok-4.7"
+    # without the discovery the grok catalog still asks
     silent = p.build_questionary(defn, {"harnesses": ["grok"]}, answer)
-    assert [o["value"] for o in silent["questions"][-1]["options"]] == ["grok-4.6", "grok-4.5"]
+    assert [o["value"] for o in silent["questions"][-1]["options"]] == [
+        "grok-4.7",
+        "grok-4.6",
+        "composer-2.5",
+        "grok-4.5",
+    ]
     answer.update({f"model.{g}": "grok-5" for g in groups(defn)})
     assert not any(
         q["id"].startswith(("model.", "effort."))
@@ -182,7 +188,7 @@ def test_model_options_carry_source_and_accept_harness_reported_models():
     assert applied["tuning"]["analyze-design"] == dict(harness="grok", model="grok-5")
     # the same answer without the discovery context is not a known model
     assert p.apply_answers(defn, answer)["tuning"]["analyze-design"] == dict(
-        harness="grok", model="grok-4.6"
+        harness="grok", model="grok-4.7", effort="high"
     )
     claude = p.build_questionary(
         defn, {"harnesses": ["grok"]}, {**base, **{f"harness.{g}": "claude" for g in groups(defn)}}
@@ -235,7 +241,12 @@ def test_questionary_with_auth_discovers_models_once():
             defn, {"harnesses": ["grok"]}, answer, adapters.get
         )
         question = next(q for q in asked["questions"] if q["id"] == "model.analyze-design")
-        assert [o["value"] for o in question["options"]] == ["grok-4.6", "grok-4.5"]
+        assert [o["value"] for o in question["options"]] == [
+            "grok-4.7",
+            "grok-4.6",
+            "composer-2.5",
+            "grok-4.5",
+        ]
         assert (adapters["grok"].listed, adapters["claude"].listed) == (1, 0)
         ctx = await p.with_discovered_models(defn, {"harnesses": ["grok"]}, answer, adapters.get)
         assert ctx["models"] == {"grok": adapters["grok"].rows}
@@ -686,10 +697,9 @@ def test_all_bundled_enum_inputs_are_choices():
             {"harness.analyze-design": "bard"},
             dict(harness="claude", model="claude-opus-5-5", effort="high"),
         ),
-        ({"harness.analyze-design": "grok"}, dict(harness="grok", model="grok-4.6")),
         (
-            {"harness.analyze-design": "cursor"},
-            dict(harness="cursor", model="grok-4.7-high-fast"),
+            {"harness.analyze-design": "grok"},
+            dict(harness="grok", model="grok-4.7", effort="high"),
         ),
         (
             {"harness.analyze-design": "antigravity"},
@@ -784,7 +794,7 @@ def test_permissions_and_fallbacks():
         "tuning": {
             "groups": [
                 dict(id="g", default={"harness": "codex"}, fallback=["claude"]),
-                dict(id="r", default={"harness": "cursor"}, fallback=["grok"]),
+                dict(id="r", default={"harness": "grok"}, fallback=["antigravity"]),
             ]
         },
     }
@@ -792,7 +802,6 @@ def test_permissions_and_fallbacks():
     assert p.active_harnesses(defn, {"a", "u"}, {"g", "r"}, {}) == [
         "claude",
         "codex",
-        "cursor",
         "grok",
         "antigravity",
     ]
@@ -804,7 +813,7 @@ def test_permissions_and_fallbacks():
     ) == ["permissions.claude", "permissions.codex"]
     assert p.permission_default({"preflight": {"permissions": "allowlist"}}) == "approval-required"
     assert p.permission_default({"preflight": {"permissions": "full"}}) == "full-access"
-    for override in [[], ["cursor"]]:
+    for override in [[], ["grok"]]:
         changed = copy.deepcopy(defn)
         changed["steps"][0]["fallback"] = override
         assert ("claude" in p.active_harnesses(changed, {"a"}, {"g"}, {})) is False
@@ -1167,7 +1176,7 @@ def test_bundled_workflows_declare_the_canonical_question_order(workflow):
 
 def test_pages_hold_at_most_four_questions_and_never_straddle_a_stage():
     defn = definition()
-    ready = {"harnesses": ["claude", "codex", "cursor", "grok", "antigravity"]}
+    ready = {"harnesses": ["claude", "codex", "grok", "antigravity"]}
     first = p.build_questionary(defn, ready)
     assert first["pages"] == [
         ["worktree", "tuning-scope", "step-select", "input.ticket_id"],

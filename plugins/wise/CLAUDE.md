@@ -59,7 +59,7 @@ Current actions (all standalone):
 - `/wise-workflow-remove` — delete a user workflow definition.
 - `/wise-feedback` — file a feedback issue against the marketplace repo.
 - `/wise-exec-on-harness` — run one free-form prompt as a headless child
-  on any supported harness (`claude|codex|cursor|grok|antigravity`) at a chosen
+  on any supported harness (`claude|codex|grok|antigravity`) at a chosen
   model, effort and permission mode (`ask|auto|full`). First action is a
   host inventory of installed and logged-in harnesses; `--on` is validated
   against it, otherwise the ready ones are offered as a picker. Every other
@@ -229,7 +229,7 @@ plugins/wise/
 │   ├── wise_engine/                # defs (YAML v2 schema), scheduler, executor, ledger, daemon, mcp,
 │   │   │                           #   unit-mcp, channel, resolve, render, preflight, migrate, auth, conductor
 │   │   ├── hub/                    # Wise messaging: core (store, routing, timers), server (wise-hubd), link, tools, hookcli, cli
-│   │   ├── adapters/               # claude, codex, cursor-agent, grok, antigravity (agy) + clean-env spawn
+│   │   ├── adapters/               # claude, codex, grok, antigravity (agy) + clean-env spawn
 │   │   ├── steps/                  # agent, bash, gate step runners
 │   │   ├── phases/                 # unit pipeline phases (claim, worktree, model phases, push, pr, ...)
 │   │   └── prompts/units/          # the model-phase prompt templates + schemas
@@ -356,7 +356,7 @@ without that same discussion. An `output-styles/` directory holds the
 optional `wise:ste` output style; it is auto-discovered and never
 selected for the user.
 `.mcp.json` is empty. `/wise-init` registers the single `wise-engine`
-transport through the stable managed launcher for Claude Code, Codex, Cursor or
+transport through the stable managed launcher for Claude Code, Codex or
 Grok. See [host control](references/workflow-host-control.md) for resolution,
 upgrade refresh and diagnostics. The server starts `wise-engined` on demand. An
 `engine/` directory IS present: the Python workflow engine, run from source
@@ -496,7 +496,7 @@ one-liners below are the rule, not the argument for it.
   `permissionMode`, so never add those. Roster `model:` is `inherit`;
   `effort:` is the role's default reasoning level. In YAML v2 an `agent`
   step is one headless harness child (`claude -p`, `codex exec`,
-  `cursor-agent --print`, `grok -p`, `agy -p`) spawned by the engine under the user's own
+  `grok -p`, `agy -p`) spawned by the engine under the user's own
   login, with the step's `harness` / `model` / `effort` (or its tuning
   group) passed as real CLI flags; a Claude child delegates to a roster
   role through its own `Task` / `Agent` tool when the prompt says so.

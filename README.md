@@ -4,7 +4,7 @@
 > workflow engine that runs multi-step jobs across several AI coding CLIs, and
 > ready-made pipelines that take a ticket all the way to a merged PR.
 
-![version](https://img.shields.io/badge/version-8.0.0-blue)
+![version](https://img.shields.io/badge/version-9.0.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational)
 
@@ -15,7 +15,7 @@ three things:
    commit messages, commits, PRs, CI babysitting, ticket research and
    planning, PRDs and TRDs.
 2. **Workflows** - YAML files that describe a multi-step job. The wise engine
-   runs them in the background on `claude`, `codex`, `cursor-agent`, `grok`
+   runs them in the background on `claude`, `codex`, `grok`
    or `agy` (Antigravity), with the harness, model and effort you pick for each step.
    Several ship with the plugin, and you can write your own in minutes.
 3. **An agent roster** - SDLC role subagents (architect, software engineer,
@@ -70,7 +70,7 @@ ASD-STE100 Simplified Technical English, with reference codes (`F1`, `D1`,
 `WISE_STE=off` in your environment. To use the style for every chat reply,
 select the `wise:ste` output style in `/output-style`.
 
-For Cursor, Grok or T3 Code, load the wise skills through that host's own
+For Grok or T3 Code, load the wise skills through that host's own
 skill installation mechanism. The
 [host setup guide](plugins/wise/references/workflow-host-control.md) covers
 registration and workflow control for every host.
@@ -106,7 +106,7 @@ the [plugin README](plugins/wise/README.md#commands).
 | Product and design docs | `wise-prd-architect`, `wise-trd-architect` | Author PRDs and TRDs when you ask for one. |
 | Writing style | `/wise-human-writing`, `/wise-ste`, `/wise-code-comments` | Keep PR bodies, tickets, chat messages and code comments readable and free of generated-text noise. Rewrite any text in ASD-STE100 Simplified Technical English. |
 | Autonomous building blocks | `/wise-pr-create-auto`, `/wise-pr-watch-auto`, `/wise-implement-plan-auto`, `/wise-simplify-auto` | Prompt-free variants of the commands above. They never stop to ask, so pipelines can chain them. |
-| Other harnesses | `/wise-exec-on-harness` | Run one prompt on `codex`, `cursor`, `grok` or `antigravity` from inside your current session. |
+| Other harnesses | `/wise-exec-on-harness` | Run one prompt on `codex`, `grok` or `antigravity` from inside your current session. |
 | Session tools | `/wise-report`, `/wise-fork`, `/wise-profile`, `/wise-supervise` | Verified status reports, clean restarts after a session fork, token-budget profiles, and a watchdog for background agent teams. |
 | Messaging | `/wise-communicator` | Let sessions on this machine send each other info, context and requests through a local hub, with receipts. Off by default. See [Wise messaging](docs/wise/messaging.md). |
 | Self-improvement | `/wise-insights-mine`, `/wise-insights-refine`, `/wise-insights-reset` | Find tasks you repeat across sessions and turn them into personal skills, with your approval. Fully local. |
@@ -431,8 +431,8 @@ model, the settings and the limits.
 
 ## Harnesses, models and effort
 
-A workflow step can run on any of five provider CLIs: `claude`, `codex`,
-`cursor-agent`, `grok` and `agy` (Antigravity). Each runs under your own login, so
+A workflow step can run on any of four provider CLIs: `claude`, `codex`,
+`grok` and `agy` (Antigravity). Each runs under your own login, so
 subscription plans work without API keys. The host you talk to (Claude Code,
 Codex and so on) and the provider that runs a step are separate choices: you
 can conduct from Claude Code and run the fixes on Codex.
@@ -484,7 +484,6 @@ agent step can delegate to them too.
   - [Claude Code](https://claude.com/product/claude-code)
   - [Claude Desktop](https://claude.ai/download)
   - [Codex](https://openai.com/codex/)
-  - [Cursor](https://cursor.com)
   - [Grok](https://grok.com/build)
   - [T3 Code](https://github.com/pingdotgg/t3code)
 - **`git`**, and an authenticated **`gh` CLI** for the PR skills and
@@ -492,7 +491,7 @@ agent step can delegate to them too.
 - **Python 3.11+** for the workflow engine. The launcher installs pinned
   dependencies in its own managed environment. No Node, npm or Bun needed.
 - A logged-in provider CLI for every harness you pick (`claude`, `codex`,
-  `cursor-agent`, `grok` or `agy`).
+  `grok` or `agy`).
 - `/wise-init` run once per host.
 
 ## Troubleshooting

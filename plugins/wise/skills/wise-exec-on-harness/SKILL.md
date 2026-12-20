@@ -2,7 +2,7 @@
 name: wise-exec-on-harness
 description: >-
   Execute one free-form prompt as a headless child on any supported
-  harness (`claude`, `codex`, `cursor`, `grok`, `antigravity`) at a model,
+  harness (`claude`, `codex`, `grok`, `antigravity`) at a model,
   effort and permission mode you choose. The first action is always a
   host inventory: which supported harnesses are installed and logged
   in. A `--on` value is validated against it; without `--on` the ready
@@ -83,7 +83,7 @@ Tokenize on whitespace. Read leading option pairs left to right:
 
 | option | values | omitted / `ask` |
 |---|---|---|
-| `--on <harness>` | `claude`, `codex`, `cursor`, `grok`, `antigravity` | picker (§3) |
+| `--on <harness>` | `claude`, `codex`, `grok`, `antigravity` | picker (§3) |
 | `--model <id>` | a catalog id of the chosen harness (Claude aliases accepted) | picker (§4) |
 | `--effort <e>` | `low`, `medium`, `high`, `xhigh`, `max` | picker (§4) |
 | `--mode <m>` | `ask` → `approval-required`, `auto` → `auto`, `full` → `full-access` | picker (§5) |
@@ -110,7 +110,8 @@ usage line, nothing else, and stop:
 |---|---|
 | an option name (`--on`, `--model`, `--effort`, `--mode`, `--p`, `--prompt`) appears inside a prompt that was NOT introduced by `--p` / `--prompt` | `Rejected: options must precede the prompt; put free text last or after --p.` |
 | `--on gemini` | `Unknown --on value: gemini (gemini was removed: use antigravity)` |
-| any other `--on` value outside the five supported harnesses (and not `ask`) | `Unknown --on value: <value>` |
+| `--on cursor` | `Unknown --on value: cursor (cursor was removed: use grok)` |
+| any other `--on` value outside the four supported harnesses (and not `ask`) | `Unknown --on value: <value>` |
 | `--effort` outside the five words (and not `ask`) | `Unknown --effort value: <value>` |
 | `--mode` outside `ask\|auto\|full` | `Unknown --mode value: <value>` |
 | any other `--option` before the prompt | `Unknown option: <token>` |
@@ -170,7 +171,7 @@ question:
 - question: `Which harness should run this prompt?`
 - header: `Harness`
 - options: every *ready* harness from §2 in the inventory's order (claude,
-  codex, cursor, grok, antigravity), each labelled with the harness name and
+  codex, grok, antigravity), each labelled with the harness name and
   described by the first catalog entry's label (its default model). Show as
   many as the host allows; when the ready list exceeds the host's option cap
   (four on Claude Code's `AskUserQuestion`), the first `cap` harnesses are

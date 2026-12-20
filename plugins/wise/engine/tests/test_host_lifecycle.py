@@ -166,7 +166,7 @@ async def lifecycle(call, workflow: Path, home: Path, restart) -> None:
     assert (await call("cancel", {"run_id": run_id}))["status"] == "cancelled"
 
 
-@pytest.mark.parametrize("host", ["claude", "codex", "cursor", "grok"])
+@pytest.mark.parametrize("host", ["claude", "codex", "grok"])
 def test_real_engine_cli_fallback_for_each_host_binding(profile, host):
     home, workflow, env = profile
     apply_plan(plan_setup(plugin_root=ENGINE.parent, host=host, home=home, python=sys.executable))
@@ -205,7 +205,7 @@ def test_real_engine_cli_fallback_for_each_host_binding(profile, host):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("host", ["claude", "codex", "cursor", "grok"])
+@pytest.mark.parametrize("host", ["claude", "codex", "grok"])
 def test_preflight_tui_collects_without_starting_for_each_host(profile, host):
     home, workflow, env = profile
     apply_plan(plan_setup(plugin_root=ENGINE.parent, host=host, home=home, python=sys.executable))
@@ -327,9 +327,9 @@ def test_codex_real_engine_no_model_control(profile):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("host", ["claude", "cursor", "grok"])
+@pytest.mark.parametrize("host", ["claude", "grok"])
 def test_each_native_host_connects_real_python_server(profile, host):
-    name = {"claude": "claude", "cursor": "cursor-agent", "grok": "grok"}[host]
+    name = {"claude": "claude", "grok": "grok"}[host]
     executable = shutil.which(name)
     if executable is None and host == "grok":
         candidate = Path.home() / ".grok/bin/grok"
@@ -341,24 +341,10 @@ def test_each_native_host_connects_real_python_server(profile, host):
     apply_plan(plan_setup(plugin_root=ENGINE.parent, host=host, home=home, python=sys.executable))
     args = {
         "claude": ["mcp", "get", "wise-engine"],
-        "cursor": ["mcp", "list-tools", "wise-engine"],
         "grok": ["mcp", "doctor", "wise-engine", "--json"],
     }[host]
 
     async def scenario():
-        if host == "cursor":
-            approval = await asyncio.create_subprocess_exec(
-                executable,
-                "mcp",
-                "enable",
-                "wise-engine",
-                cwd=home,
-                env=env,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            enabled_out, enabled_err = await asyncio.wait_for(approval.communicate(), 15)
-            assert approval.returncode == 0, (enabled_out.decode(), enabled_err.decode())
         process = await asyncio.create_subprocess_exec(
             executable,
             *args,
@@ -372,19 +358,7 @@ def test_each_native_host_connects_real_python_server(profile, host):
         assert doctor(home=home, host=host)["registration_ok"]
         assert not refresh_existing(plugin_root=ENGINE.parent, home=home, host=host)["refreshed"]
         text = out.decode()
-        if host == "cursor":
-            for tool in (
-                "preflight",
-                "run",
-                "wait",
-                "status",
-                "answer",
-                "cancel",
-                "resume",
-                "nudge",
-            ):
-                assert "wise_" + tool in text, text
-        elif host == "claude":
+        if host == "claude":
             assert "Connected" in text, text
         else:
             assert "20 tools" in text, text

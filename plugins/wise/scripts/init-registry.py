@@ -283,7 +283,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--host",
         default=os.environ.get("WISE_HOST"),
-        choices=("claude", "codex", "cursor", "grok"),
+        choices=("claude", "codex", "grok"),
     )
     parser.add_argument("--config")
     parser.add_argument(
@@ -291,7 +291,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("payload", nargs="?")
     args = parser.parse_args(argv)
-    if args.host not in ("claude", "codex", "cursor", "grok"):
+    if args.host not in ("claude", "codex", "grok"):
         print("init-registry: select --host or WISE_HOST explicitly", file=sys.stderr)
         return 2
     HOST, CONFIG = args.host, args.config

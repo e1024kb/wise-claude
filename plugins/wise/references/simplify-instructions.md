@@ -2,7 +2,7 @@
 
 The instructions every simplify pass follows, whichever harness runs it.
 Adapted from Anthropic's `code-simplifier` agent card so that Codex,
-Cursor, Grok and Antigravity children, and Claude sessions without that
+Grok and Antigravity children, and Claude sessions without that
 plugin, apply the same cleanup inline. `simplify-pass.md` decides who
 runs these instructions; this file says what the pass does.
 

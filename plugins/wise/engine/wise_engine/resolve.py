@@ -180,7 +180,7 @@ def cmd_resolve_model(
 
 
 def effort_for(harness: str, effort: str) -> str | None:
-    return None if harness == "cursor" else effort
+    return effort
 
 
 def parse_frontmatter(path: str | Path) -> dict[str, Any]:

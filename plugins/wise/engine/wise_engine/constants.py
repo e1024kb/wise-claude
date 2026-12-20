@@ -45,11 +45,11 @@ EVENT_TYPES = (
 )
 
 # Picker order for every harness question and inventory: claude, codex,
-# cursor, grok, antigravity. Do not sort it.
-HARNESSES = ("claude", "codex", "cursor", "grok", "antigravity")
+# grok, antigravity. Do not sort it.
+HARNESSES = ("claude", "codex", "grok", "antigravity")
 
 # A harness the engine no longer runs, and the harness that replaces it.
-RETIRED_HARNESSES = {"gemini": "antigravity"}
+RETIRED_HARNESSES = {"gemini": "antigravity", "cursor": "grok"}
 
 
 def retired_harness_hint(value: object) -> str:

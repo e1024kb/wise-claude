@@ -56,7 +56,7 @@ def test_collect_needs_step_order_unique_pairs_and_unit_phases():
     resolved = {
         "a": {"harness": "codex"},
         "u.plan": {"harness": "codex"},
-        "u.review": {"harness": "cursor"},
+        "u.review": {"harness": "grok"},
         "other.phase": {"harness": "grok"},
     }
     assert collect_needs(
@@ -65,7 +65,7 @@ def test_collect_needs_step_order_unique_pairs_and_unit_phases():
         {"harness": "codex", "auth": "subscription"},
         {"harness": "claude", "auth": "api-key"},
         {"harness": "claude", "auth": "subscription"},
-        {"harness": "cursor", "auth": "subscription"},
+        {"harness": "grok", "auth": "subscription"},
         {"harness": "antigravity", "auth": "subscription"},
     ]
 
@@ -93,10 +93,9 @@ def test_installed_harnesses_respects_unlocked_defaults_and_binary_presence(tmp_
         }
     }
     installed = {h: FakeAdapter(id=h) for h in LOGIN_CMDS}
-    installed["cursor"].bin = "missing-cli"
+    installed["grok"].bin = "missing-cli"
     assert installed_harnesses(definition, installed.get, {"PATH": str(tmp_path)}) == [
         "codex",
-        "grok",
         "antigravity",
     ]
     assert not any(a.calls for a in installed.values())
@@ -105,9 +104,23 @@ def test_installed_harnesses_respects_unlocked_defaults_and_binary_presence(tmp_
     assert installed_harnesses(definition, installed.get, {"PATH": str(tmp_path)}) == [
         "claude",
         "codex",
-        "grok",
         "antigravity",
     ]
+
+
+def test_the_removed_cursor_harness_fails_with_grok_named():
+    from wise_engine.constants import HARNESSES, retired_harness_hint
+
+    assert "cursor" not in HARNESSES and "cursor" not in LOGIN_CMDS
+    assert retired_harness_hint("cursor") == " (cursor was removed: use grok)"
+
+    async def run():
+        with pytest.raises(RpcError, match="cursor was removed: use grok") as raised:
+            await probe_harnesses([dict(harness="cursor", auth="subscription")], {}.get)
+        assert domain_code(raised.value) == "HARNESS_REMOVED"
+        assert raised.value.data["replacement"] == "grok"
+
+    asyncio.run(run())
 
 
 def test_auth_probe_failure_shapes_and_first_failure_order():
@@ -127,8 +140,8 @@ def test_auth_probe_failure_shapes_and_first_failure_order():
         )
         assert "subscription" in str(raised.value)
         assert calls == [("claude", "subscription"), ("codex", "subscription")]
-        assert await probe_one("cursor", "subscription", adapters.get) == dict(
-            ok=False, login_cmd="cursor-agent login", detail="no adapter in this build"
+        assert await probe_one("antigravity", "subscription", adapters.get) == dict(
+            ok=False, login_cmd="agy login", detail="no adapter in this build"
         )
         adapters["codex"].error = RuntimeError("broken probe")
         assert await probe_one("codex", "subscription", adapters.get) == dict(
@@ -137,10 +150,10 @@ def test_auth_probe_failure_shapes_and_first_failure_order():
         with pytest.raises(RpcError, match="broken probe"):
             await probe_harnesses(needs, adapters.get)
         with pytest.raises(RpcError, match="no adapter"):
-            await probe_harnesses([dict(harness="cursor", auth="subscription")], adapters.get)
-        assert await logged_out_harnesses(["claude", "codex", "cursor"], adapters.get) == [
+            await probe_harnesses([dict(harness="antigravity", auth="subscription")], adapters.get)
+        assert await logged_out_harnesses(["claude", "codex", "antigravity"], adapters.get) == [
             "codex",
-            "cursor",
+            "antigravity",
         ]
 
     asyncio.run(run())

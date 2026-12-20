@@ -8,8 +8,8 @@ The engine is Python under `plugins/wise/engine`. The `engine/engine.sh`
 launcher selects Python 3.11+ and installs pinned dependencies into a managed
 versioned environment outside the plugin. It runs as a per-user daemon
 (`wise-engined`) that spawns vendor CLIs headless (`claude -p`,
-`codex exec`, `cursor-agent --print`, `grok -p`, `agy -p`) and exposes MCP tools to the
-Claude Code, Claude Desktop, Codex, Cursor, Grok, or T3 Code conversation through
+`codex exec`, `grok -p`, `agy -p`) and exposes MCP tools to the
+Claude Code, Claude Desktop, Codex, Grok, or T3 Code conversation through
 the managed `wise-engine` registration created by `/wise-init`. The conversation
 is a thin conductor: it renders
 questions, forwards context, prints one line per event and answers
@@ -34,7 +34,7 @@ Source of truth for this page: `plugins/wise/engine/wise_engine/*.py`
 
 The runtime requires Python 3.11+, the selected provider CLI and its login,
 and `gh` for GitHub phases. Set `WISE_HOST` to the current conductor (`claude`,
-`codex`, `cursor` or `grok`); this does not select the child provider.
+`codex` or `grok`); this does not select the child provider.
 Follow [host setup and control](../../plugins/wise/references/workflow-host-control.md)
 for registration, upgrade refresh, diagnostics and explicit interactive choices.
 A host reload cannot fix an unresolved path or failed daemon startup.
@@ -355,7 +355,7 @@ Common fields (`StepBase` and `StepOverrides`):
 | `trigger-rule` | all | See below. Default `all-success`. |
 | `when` | all | Expression, see below. A list is a v1 error. |
 | `group` | agent, units | Tuning group id. Warns "no effect" on bash / approval / ask. |
-| `harness` | agent, units | `claude` \| `codex` \| `cursor` \| `grok` \| `antigravity`. Overrides the group. |
+| `harness` | agent, units | `claude` \| `codex` \| `grok` \| `antigravity`. Overrides the group. |
 | `model`, `effort` | agent, units | Override the group. `effort`: `low` \| `medium` \| `high` \| `xhigh` \| `max`. |
 | `auth` | agent, units | `subscription` (default) \| `api-key`. |
 | `fallback` | agent, units | Harness list, overrides the group's. |
@@ -390,7 +390,7 @@ Common fields (`StepBase` and `StepOverrides`):
 |---|---|
 | `prompt` | Required unless `skill`. Rendered, sent as the child's first user message. |
 | `skill` | Sugar: `prompt: "Run /<skill>"`, forces `harness: claude`. Exclusive with `prompt`; a non-claude harness is an error. |
-| `schema` | JSON schema for the structured result (native schema flags where supported; prompt instruction plus JSON extraction for Cursor). Required when `outputs` is set. |
+| `schema` | JSON schema for the structured result (native schema flags where supported). On `grok`, the engine uses the native `--json-schema` flag with an xAI login or an API key. A cursor.com login rejects `--json-schema`, so the engine then uses a prompt instruction plus JSON extraction. Required when `outputs` is set. |
 | `outputs` | Names copied from the structured result into run outputs. Each must be a schema property. A missing name fails the step: `schema result lacks <name>`. |
 | `until` | Deprecated. Accepted on `agent` for one release with a warning; an error on other types. `wise-engine migrate` turns a plain enum regex into `schema` plus `outputs`. |
 
@@ -400,7 +400,7 @@ Symlinked instruction files and symlinked configuration directories are not load
 The contract
 requires the child to discover closer files before touching nested paths and to
 pass the same instructions recursively to any subagent it creates. This keeps
-project rules consistent across Claude, Codex, Cursor, Grok and Antigravity instead
+project rules consistent across Claude, Codex, Grok and Antigravity instead
 of relying on each CLI's native filename support.
 
 Interactive CLI preflight returns `REQUIRES_MISSING` with a nonzero exit code
@@ -574,17 +574,22 @@ fails `wise_run` with `AUTH_REQUIRED` and `login_cmd`.
 |---|---|---|---|---|---|
 | `claude` | `claude` | `claude auth status` (`loggedIn: true`) | `claude auth login` | `ANTHROPIC_API_KEY` | `CLAUDE_CONFIG_DIR` |
 | `codex` | `codex` | `codex login status` | `codex login` | `OPENAI_API_KEY` | `CODEX_HOME` |
-| `cursor` | `cursor-agent` | `cursor-agent status --format json` (`isAuthenticated: true`) | `cursor-agent login` | `CURSOR_API_KEY` | `CURSOR_CONFIG_DIR` |
-| `grok` | `grok` | `$GROK_HOME/auth.json` (default `~/.grok/auth.json`) non-empty | `grok login` | `XAI_API_KEY` | `GROK_HOME` |
+| `grok` | `grok` | `grok whoami --format json` (`isAuthenticated: true`) | `grok login` | `XAI_API_KEY` | `GROK_HOME` |
 | `antigravity` | `agy` | `agy login --status` (exit 0) | `agy login` | `GEMINI_API_KEY` (with `modelProvider: gemini`) | none |
 
 The table order is the picker order: every harness question, the `auth`
-inventory and the `models` listing offer harnesses as claude, codex, cursor,
+inventory and the `models` listing offer harnesses as claude, codex,
 grok, antigravity.
 
 The `gemini` harness was removed. Antigravity (`agy`) replaces it. A workflow,
 a pre-flight answer or a command that names `gemini` fails with a message that names
 `antigravity`. A stored run with a `gemini` step fails at that step with the same hint.
+
+The `cursor` harness was removed. Grok Build (`grok`) replaces it. A workflow,
+a pre-flight answer or a command that names `cursor` fails with a message that names
+`grok`. A stored run with a `cursor` step fails at that step with the same hint.
+The `cursor` conductor host was removed too. Run `/wise-init` in Grok Build to register
+the `grok` host. `setup-host --host cursor` fails with a message that names `grok`.
 
 `auth: api-key` copies the key variable into the child; `subscription`
 (default) never does. Usage is folded per pool (`subscription`,
@@ -615,13 +620,13 @@ default. An empty effort omits the flag.
 
 ### Effort per harness
 
-| wise effort | claude `--effort` | codex `model_reasoning_effort` | cursor | grok `--reasoning-effort` | antigravity `--effort` |
-|---|---|---|---|---|---|
-| `low` | low | low | dropped | low | low |
-| `medium` | medium | medium | dropped | medium | medium |
-| `high` | high | high | dropped | high | high |
-| `xhigh` | xhigh | xhigh | dropped | xhigh | xhigh |
-| `max` | max | max | dropped | max | max |
+| wise effort | claude `--effort` | codex `model_reasoning_effort` | grok `--reasoning-effort` | antigravity `--effort` |
+|---|---|---|---|---|
+| `low` | low | low | low | low |
+| `medium` | medium | medium | medium | medium |
+| `high` | high | high | high | high |
+| `xhigh` | xhigh | xhigh | xhigh | xhigh |
+| `max` | max | max | xhigh | max |
 
 Antigravity refuses an effort that the model does not have. The adapter then
 sends the nearest lower effort of that model. It sends no `--effort` flag for
@@ -631,11 +636,11 @@ the child starts.
 
 ### Mode per harness (`mode`)
 
-| wise mode | claude `--permission-mode` | codex `-s` sandbox | cursor-agent | grok | antigravity (`agy`) |
-|---|---|---|---|---|---|
-| `approval-required` | `default` | `read-only` | `--mode ask --sandbox enabled` | `--permission-mode dontAsk` | `--settings '{"agentMode":""}'` |
-| `auto` (default) | `acceptEdits` | `workspace-write` | `--force --sandbox enabled` | `--permission-mode acceptEdits` | `--mode auto` |
-| `full-access` | `bypassPermissions` | `danger-full-access` | `--force --sandbox disabled --approve-mcps` | `--always-approve` | `--dangerously-skip-permissions` |
+| wise mode | claude `--permission-mode` | codex `-s` sandbox | grok | antigravity (`agy`) |
+|---|---|---|---|---|
+| `approval-required` | `default` | `read-only` | `--permission-mode dontAsk` | `--settings '{"agentMode":""}'` |
+| `auto` (default) | `acceptEdits` | `workspace-write` | `--permission-mode acceptEdits` | `--mode auto` |
+| `full-access` | `bypassPermissions` | `danger-full-access` | `--always-approve` | `--dangerously-skip-permissions` |
 
 An Antigravity child has no person to approve an action. In
 `approval-required` mode it denies each file write and each command. When the
@@ -691,7 +696,7 @@ external MCP calls remain denied unless explicitly pre-granted.
 they never reach the policy. Decisions appear in the step log; denials also
 appear as a warning on the result.
 
-Codex and Cursor get `--add-dir`; grok gets `--allow <rule>` per
+Codex gets `--add-dir`; grok gets `--allow <rule>` per
 `allowed_tools`.
 
 ### Child environment
@@ -721,7 +726,7 @@ other children.
 ### Concurrency
 
 Children in flight are capped globally and per harness: global 4,
-`claude` 2, `codex` 1, `cursor` 1, `grok` 1, `antigravity` 1. Override in
+`claude` 2, `codex` 1, `grok` 1, `antigravity` 1. Override in
 `~/.config/wise/engine.json`:
 
 ```json
@@ -746,8 +751,8 @@ empty. An answered question is never repeated.
 | `tuning-scope` | `choice` | `single` (same harness, model and effort for every step), `per-group` (chosen per tuning group); asked only when more than one group is unlocked | `per-group` |
 | `step-select` | `multi` | optional step ids, labelled by `description` | all |
 | `input.<name>` | `choice` for strict literal enums without extraction, for `options-from: branches` and for `suggest:` (free text allowed for the last two); otherwise `text` | enum values, plus `Leave unset` for optional enums; the checkout's base-branch candidates for `options-from: branches`; the `suggest:` values in order, plus `Leave unset` when optional; none for text | context value, else `default`, else empty when optional; the checked-out base branch else the default branch for `options-from: branches` |
-| `harness.<group>` | `choice` | the group's default harness first, then every other installed harness (adapter present, CLI on PATH) in the order claude, codex, cursor, grok, antigravity; a logged-out one carries its login command in the option description | the group's default harness |
-| `permissions.<harness>` | `choice` | `Bypass permissions`, `Auto`, `Approval required`; once for every selected or fallback provider, in the order claude, codex, cursor, grok, antigravity | `auto`, or the mapped legacy workflow pin |
+| `harness.<group>` | `choice` | the group's default harness first, then every other installed harness (adapter present, CLI on PATH) in the order claude, codex, grok, antigravity; a logged-out one carries its login command in the option description | the group's default harness |
+| `permissions.<harness>` | `choice` | `Bypass permissions`, `Auto`, `Approval required`; once for every selected or fallback provider, in the order claude, codex, grok, antigravity | `auto`, or the mapped legacy workflow pin |
 | `model.<group>` | `choice` | every predefined catalog entry for the chosen harness (`engine/wise_engine/models.py`, option `source: catalog`) in catalog order, then every additional model the installed harness reports (`source: harness`, in the harness's own order, no effort flag, deduplicated against the catalog) | the group's pinned model when the catalog has it, else the catalog's first entry |
 | `effort.<group>` | `choice` | the chosen model's efforts in the order medium, high, xhigh, low, max | the group's effort when the model takes it, else the closest lower one, else the lowest |
 
@@ -774,7 +779,7 @@ nothing and keeps its declared value. Groups are asked in a fixed order: the wor
 declared order, then the shared `plan`, `implement`, `fix`, `review`, `watch`,
 `support`. Per such group the
 stages run in order: every `harness.<group>` first, then each unique
-`permissions.<harness>` in the picker order claude, codex, cursor, grok, antigravity,
+`permissions.<harness>` in the picker order claude, codex, grok, antigravity,
 then model and effort as a chain: the first group's `model.<group>` alone,
 then every next page holds the previous group's `effort.<group>` (its options
 depend on the model just chosen) with the next group's `model.<group>`, and the
@@ -802,9 +807,8 @@ The predefined catalog (2026-11-14), in picker order: claude
 (low, medium, high); the first four are the rows a four-option host shows, the
 rest are named in the question text; codex
 `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (low, medium, high);
-cursor `grok-4.7-high-fast`, `grok-4.7-high`, `cursor-grok-4.6-high-fast`,
-`cursor-grok-4.6-high` (no effort flag); grok
-`grok-4.6`, `grok-4.5`; antigravity `gemini-helium`, `gemini-4-neon`,
+grok `grok-4.7`, `grok-4.6`, `composer-2.5`, `grok-4.5` (low, medium, high, xhigh);
+antigravity `gemini-helium`, `gemini-4-neon`,
 `gemini-4-hydrogen` (low, medium, high, xhigh), `gemini-4-carbon` (low, medium, high).
 
 `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, antigravity `claude-opus-5-5`, `claude-sonnet-5-5` (low,
@@ -815,13 +819,16 @@ that names one is accepted.
 The predefined entries are always offered. On top of them, once the model
 stage is reached, the engine asks the harness chosen for each tuning group for
 its live model list when that harness has a listing command
-(`cursor-agent models`, `grok models`, `agy models`; Claude Code and Codex expose
+(`grok models`, `agy models`; Claude Code and Codex expose
 none) and appends every id the catalog does not already contain, in the order
 the harness listed them, with `source: harness`, so the same host always
 produces the same option list.
+`grok models` reports more models than the catalog (Claude, GPT, Gemini, Muse, Kimi, GLM and
+others). The list depends on the plan.
 A failed or timed-out listing adds nothing. A harness-reported id is a valid
 `model.<group>` answer; it runs without an effort flag, unless the harness lists
-its efforts (`agy models` does). The conductor renders
+its efforts (`agy models` does). Every model that `grok models` reports takes
+low, medium, high and xhigh. The conductor renders
 every option of every choice question, not only model lists: it shows as
 many rows as the host allows and, beyond the host's cap, names every
 remaining value in the question text on a host with a custom-answer box
@@ -1060,11 +1067,10 @@ channel separate from an inherited conductor server.
 |---|---|
 | Claude | Its native `--mcp-config` argument supplies the child server. |
 | Codex | Per-invocation config overrides add a unique server; `env_vars` forwards the token through the process environment. User config and authentication stay in place. |
-| Cursor | ACP session creation/resume supplies a unique MCP server. A private stdio wrapper confirms initialization before the prompt is sent. Legacy print-session stores are copied read-only into new ACP sessions for resume; originals remain intact. The ordinary print path remains available for dispatches without a child channel. |
 | Grok | A private provider-home overlay adds a unique server. The original auth path and persistent sessions remain available; the leader socket is isolated. Only the four child tools receive explicit grants. |
 | Antigravity | A private temporary directory holds `.agents/mcp_config.json` with a unique server. The adapter adds that directory with `--add-dir` and allows only that server in the run settings. The user's own `agy` settings and login stay in place. |
 
-The Codex, Cursor and Grok adapters forward injected token values through
+The Codex and Grok adapters forward injected token values through
 process environments; private configuration files contain references to those values.
 Antigravity does not expand variables in a server environment, so its private file
 (mode 0600, in a 0700 directory) holds the token value for the time of the run. Temporary files are removed after exit,
@@ -1074,8 +1080,8 @@ MCP servers of the user's own `agy` configuration.
 `agy` also starts the servers of a `.agents/mcp_config.json` file in the working directory
 or in an added directory, with no trust step. The step result then has a warning that names the file.
 Do not run an Antigravity step on a checkout that you do not trust.
-Cursor and Grok reject explicit
-`mcp: engine-only` because their supported registration routes also inherit
+Grok rejects explicit
+`mcp: engine-only` because its supported registration route also inherits
 provider-configured servers. This field remains a Claude-specific isolation
 control; it is not a portable promise across providers.
 
@@ -1133,10 +1139,6 @@ and retains the checkout and branches even after merge. The default remains
 hold one checkout lock across all steps and open questions. Another current-tree
 run cannot use that checkout until the run ends and its children have exited.
 Resuming a run reacquires the lock before scheduling work.
-
-On the `cursor` harness, `implement` and `fix` rewrite the commits they made
-without cursor's `Co-authored-by` trailer (`phases/trailers.py`) before
-anything is pushed.
 
 ### Epic fan-out
 
@@ -1329,7 +1331,7 @@ Python runtime. Standalone session/profile/history/supervision commands use
 | `mcp [--no-start]` | The stdio MCP server used by managed host registration. |
 | `unit-mcp [--token <t>]` | The child-side MCP server. |
 | `auth [harness...] [--json]` | Per harness: binary on PATH, subscription login, login command. Exit 1 when `claude` is missing or logged out. Read by `/wise-init`. |
-| `models [harness...] [--text] [--catalog-only]` | The models per harness: `id`, `label`, `description`, `efforts`, `source`. The predefined catalog rows come first, then the models an installed harness reports (`cursor-agent models`, `grok models`), in the harness's own order; `--catalog-only` skips the harness probes. Read by the `--on` dispatch reference (`references/dispatch.md`) so skills never hardcode a model list. |
+| `models [harness...] [--text] [--catalog-only]` | The models per harness: `id`, `label`, `description`, `efforts`, `source`. The predefined catalog rows come first, then the models an installed harness reports (`grok models`, `agy models`), in the harness's own order; `--catalog-only` skips the harness probes. Read by the `--on` dispatch reference (`references/dispatch.md`) so skills never hardcode a model list. |
 | `dispatch --harness <h> --prompt-file <path> [--model <id>] [--effort <e>] [--mode <m>] [--cwd <dir>] [--timeout-s <n>] [--add-dir <dir>] [--allowed-tools <a,b>] [--text] [--relay]` | `--relay` is mandatory for skill `--on` dispatch: returns a daemon run ID immediately and gives the child the normal Wise question channel. The main harness follows `wait`, collects gate answers through native UI or permitted text fallback, and uses `answer` or `cancel`. On completion, `status.dispatch_result` contains the provider result. No automatic provider retry or fallback. Without `--relay`, the legacy noninteractive command prints one JSON result (`ok`, `exit`, `verdict`, `text`, `usage`, `warnings`) without a daemon or question channel. Unsupported effort is a usage error. |
 | `version`, `help` | |
 

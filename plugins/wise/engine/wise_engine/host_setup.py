@@ -19,7 +19,7 @@ import tomlkit
 
 from .launcher import LaunchError, resolve_root, validate_root
 
-HOSTS = ("claude", "codex", "cursor", "grok")
+HOSTS = ("claude", "codex", "grok")
 SERVER = "wise-engine"
 
 
@@ -48,11 +48,11 @@ def location(home: Path) -> Path:
 
 def config_path(host: str, home: Path, override: str | None = None) -> Path:
     if host not in HOSTS:
-        raise SetupError(f"Unknown host: {host}")
+        hint = " (the cursor host was removed: use grok)" if host == "cursor" else ""
+        raise SetupError(f"Unknown host: {host}{hint}")
     defaults = {
         "claude": ".claude.json",
         "codex": ".codex/config.toml",
-        "cursor": ".cursor/mcp.json",
         "grok": ".grok/config.toml",
     }
     if override:

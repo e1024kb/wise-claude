@@ -35,7 +35,7 @@ The simplify pass is the plugin's lightweight per-commit cleanup: the
 `code-simplifier` agent on Claude Code when the optional plugin is
 installed, otherwise the same instructions
 (`references/simplify-instructions.md`) applied inline on the current
-model, so Codex, Cursor, Grok and Antigravity children run it too. It is
+model, so Codex, Grok and Antigravity children run it too. It is
 wired into the commit routine
 (`/wise-commit` runs it before staging) and into the implement phase
 (per task). This skill exposes it as a **standalone, decision-free

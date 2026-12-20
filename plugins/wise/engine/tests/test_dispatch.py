@@ -52,7 +52,11 @@ def test_models_json_text_and_invalid_harness():
     assert any(row["harness"] == "claude" and row["id"] == "claude-fable-5-2" for row in rows)
     assert any(row["harness"] == "claude" and row["id"] == "claude-fable-5" for row in rows)
     assert all(row["source"] == "catalog" for row in rows)
-    assert all(not row["efforts"] for row in rows if row["harness"] == "grok")
+    assert all(
+        row["efforts"] == ["low", "medium", "high", "xhigh"]
+        for row in rows
+        if row["harness"] == "grok"
+    )
     out.clear()
     assert asyncio.run(cmd_models(["codex"], {"text": True, "catalog-only": True}, io)) == 0
     assert "codex\tgpt-6.3-astra\t" in "".join(out) and "\tcatalog\t" in "".join(out)
@@ -74,28 +78,35 @@ def test_models_appends_harness_reported_rows_deterministically(tmp_path):
     ]
     adapters = {
         "grok": ListingAdapter("grok", "grok", reported),
-        "cursor": ListingAdapter("cursor", "cursor-agent", [dict(id="x", label="x", efforts=[])]),
+        "antigravity": ListingAdapter("antigravity", "agy", [dict(id="x", label="x", efforts=[])]),
         "codex": ListingAdapter("codex", "codex", error=RuntimeError("boom")),
     }
     env = {"PATH": str(tmp_path)}
     io, out, _ = output()
-    assert asyncio.run(cmd_models(["grok", "cursor", "codex"], {}, io, env, adapters.get)) == 0
+    assert asyncio.run(cmd_models(["grok", "antigravity", "codex"], {}, io, env, adapters.get)) == 0
     rows = json.loads("".join(out))
     # catalog first, then the extras in the order the harness listed them
     assert [(r["id"], r["source"]) for r in rows if r["harness"] == "grok"] == [
+        ("grok-4.7", "catalog"),
         ("grok-4.6", "catalog"),
+        ("composer-2.5", "catalog"),
         ("grok-4.5", "catalog"),
         ("grok-5", "harness"),
         ("grok-4.4", "harness"),
     ]
     assert next(r for r in rows if r["id"] == "grok-5")["label"] == "grok-5"
     assert adapters["grok"].calls == 1
-    assert adapters["cursor"].calls == 0, "cursor-agent is not on PATH"
+    assert adapters["antigravity"].calls == 0, "agy is not on PATH"
     assert adapters["codex"].calls == 0
     assert all(r["source"] == "catalog" for r in rows if r["harness"] != "grok")
     out.clear()
     assert asyncio.run(cmd_models(["grok"], {"catalog-only": True}, io, env, adapters.get)) == 0
-    assert [r["id"] for r in json.loads("".join(out))] == ["grok-4.6", "grok-4.5"]
+    assert [r["id"] for r in json.loads("".join(out))] == [
+        "grok-4.7",
+        "grok-4.6",
+        "composer-2.5",
+        "grok-4.5",
+    ]
     assert adapters["grok"].calls == 1
 
 
@@ -150,7 +161,7 @@ def test_dispatch_request_and_result(tmp_path):
         ({"harness": "claude"}, "--prompt-file", 64),
         ({"harness": "claude", "prompt": " "}, "prompt is empty", 64),
         ({"harness": "claude", "prompt-file": "/missing-prompt"}, "cannot read prompt", 66),
-        ({"harness": "grok", "prompt": "p", "effort": "high"}, "takes no effort flag", 64),
+        ({"harness": "grok", "prompt": "p", "effort": "max"}, "takes low, medium, high, xhigh", 64),
         ({"harness": "codex", "prompt": "p", "effort": "typo"}, "--effort", 64),
         ({"harness": "claude", "prompt": "p", "mode": "typo"}, "--mode", 64),
         ({"harness": "claude", "prompt": "p", "timeout-s": "0"}, "positive number", 64),

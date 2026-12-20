@@ -104,9 +104,6 @@ Inside `process`, per ticket and in this order:
 | `watch` (+ `fix`, `push`, `review`) | model | `watch` / `fix` / `review` | One pass per poll: CI state, human comments, review threads from bots configured on the repo. Red CI or open bot items go to `fix` then `push` (each counts against `max_fix_attempts`). The engine never posts a comment or requests a review: it only observes a configured bot's state for the head (`references/pr/review-verification.md`) and holds the merge while that bot's own review is running or a trigger someone else posted is unanswered (at most 15 minutes); a silent or stuck bot blocks nothing. Once per new head, when CI is green and no bot item is open, the `review` group runs the local review (the 3-lens panel, same prompt as the pre-push gate; a converged pre-push review already covers the first pushed head): `changes-requested` goes to `fix` then `push` (counts against `max_fix_attempts`), `approve` covers the head. A human comment stands the loop down only when GitHub shows a `User`-type, non-bot commenter since the watch started (bot-only threads continue). The merge needs CI green, the local review approved for the head and no open bot item, for `watch_stable_passes` consecutive passes (squash, then merge commit). `merged` is recorded only when `gh pr view` reports `MERGED`. Under `merge_policy: never` the loop marks the PR ready instead and ends `ready` ([Conductor policy](#conductor-policy)). |
 | `cleanup` | code | - | Only on `merged`: remove a separate worktree and its local branch. Always retain the current tree and its branches. |
 
-On the `cursor` harness, `implement` and `fix` rewrite the commits they
-made without cursor's `Co-authored-by` trailer before anything is pushed.
-
 ### Epic runs
 
 `expand-tickets` follows

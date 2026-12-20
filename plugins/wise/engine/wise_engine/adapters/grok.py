@@ -15,6 +15,7 @@ from ..models import parse_model_listing
 from ..resolve import effort_for
 from ..spawn import SpawnExit, SpawnOptions, clean_env, spawn_clean
 from ._common import (
+    SCHEMA_INSTRUCTION,
     Parser,
     ProviderAdapter,
     TemporaryFile,
@@ -22,6 +23,7 @@ from ._common import (
     clip,
     dumps,
     exit_detail,
+    extract_json,
     finish_process,
     loads,
     probe_process,
@@ -51,13 +53,22 @@ def prompt_via_file(prompt: str) -> bool:
     return len(prompt.encode("utf-8")) > PROMPT_ARGV_MAX
 
 
-def build_argv(req: Json, *, prompt_path: str | None = None) -> list[str]:
-    if prompt_via_file(req["prompt"]):
+def compose_prompt(req: Json, *, prompt_schema: bool = False) -> str:
+    if not prompt_schema:
+        return req["prompt"]
+    return req["prompt"] + "\n\n" + SCHEMA_INSTRUCTION + "\n" + dumps(req["schema"])
+
+
+def build_argv(
+    req: Json, *, prompt_path: str | None = None, prompt_schema: bool = False
+) -> list[str]:
+    prompt = compose_prompt(req, prompt_schema=prompt_schema)
+    if prompt_via_file(prompt):
         if prompt_path is None:
             raise ValueError("grok: large prompt without promptPath")
         argv = ["--prompt-file", prompt_path]
     else:
-        argv = ["-p", req["prompt"]]
+        argv = ["-p", prompt]
     argv += [
         "--output-format",
         "streaming-json",
@@ -73,7 +84,7 @@ def build_argv(req: Json, *, prompt_path: str | None = None) -> list[str]:
     effort = effort_map(req["effort"]) if "effort" in req else None
     if effort is not None:
         argv += ["--reasoning-effort", effort]
-    if "schema" in req:
+    if "schema" in req and not prompt_schema:
         argv += ["--json-schema", dumps(req["schema"])]
     if "max_turns" in req:
         argv += ["--max-turns", str(req["max_turns"])]
@@ -172,7 +183,9 @@ def prepare_mcp_overlay(req: Json, env: dict[str, str]) -> McpOverlay | None:
 
 
 def effort_map(effort: str) -> str | None:
-    return effort_for("grok", effort)
+    # The CLI takes low, medium, high and xhigh: `max` is its highest level.
+    mapped = effort_for("grok", effort)
+    return "xhigh" if mapped == "max" else mapped
 
 
 def _looks_like_result(value: Any) -> bool:
@@ -185,8 +198,9 @@ def _looks_like_result(value: Any) -> bool:
 class StreamParser(Parser):
     harness = "grok"
 
-    def __init__(self, **opts: Any) -> None:
+    def __init__(self, *, expect_json: bool = False, **opts: Any) -> None:
         super().__init__(**opts)
+        self.expect_json = expect_json
         self.snap = dict(lines=0, result=False)
         self.buffer = ""
         self.last_line_result: Json | None = None
@@ -279,6 +293,14 @@ class StreamParser(Parser):
         )
         if result is not None and "structuredOutput" in result:
             res["json"] = result["structuredOutput"]
+        elif self.expect_json and res["exit"] == "ok":
+            extracted = extract_json(res["text"])
+            if extracted["ok"]:
+                res["json"] = extracted["json"]
+                if extracted.get("warning"):
+                    res["warnings"] = [extracted["warning"]]
+            else:
+                res.update(exit="error", error=extracted["error"])
         if "session_id" in self.snap:
             res["cursor"] = self.snap["session_id"]
         return res
@@ -295,7 +317,7 @@ async def start_grok(
     bin: str = GROK_BIN,
     parent_env: Mapping[str, str | None] | None = None,
 ) -> AgentHandle:
-    prompt_file = write_prompt_file(req["prompt"]) if prompt_via_file(req["prompt"]) else None
+    prompt_file = None
     overlay = None
 
     def cleanup() -> None:
@@ -306,8 +328,16 @@ async def start_grok(
 
     try:
         env = child_env(req, parent_env)
+        prompt_schema = "schema" in req and schema_in_prompt(req["auth"], env)
+        prompt = compose_prompt(req, prompt_schema=prompt_schema)
+        if prompt_via_file(prompt):
+            prompt_file = write_prompt_file(prompt)
         overlay = prepare_mcp_overlay(req, env)
-        argv = build_argv(req, prompt_path=prompt_file.path if prompt_file else None)
+        argv = build_argv(
+            req,
+            prompt_path=prompt_file.path if prompt_file else None,
+            prompt_schema=prompt_schema,
+        )
         if overlay:
             argv += ["--leader-socket", str(Path(overlay.config.path).parent / "leader.sock")]
             for rule in overlay.allowed_tools:
@@ -323,7 +353,7 @@ async def start_grok(
         cleanup()
         raise
     proc.stdin.end()
-    parser = StreamParser(pool=req["auth"])
+    parser = StreamParser(pool=req["auth"], expect_json=prompt_schema)
 
     async def finish() -> Json:
         res = await finish_process(proc, parser, on_event, cleanup)
@@ -350,18 +380,49 @@ def auth_file_path(env: Mapping[str, str | None] | None = None, home: str | None
     return str(Path(root) / "auth.json")
 
 
+def stored_logins(env: Mapping[str, str | None] | None = None, home: str | None = None) -> Json:
+    try:
+        parsed = loads(Path(auth_file_path(env, home)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def schema_in_prompt(
+    auth: str, env: Mapping[str, str | None] | None = None, home: str | None = None
+) -> bool:
+    """A cursor.com login rejects `--json-schema`, so the schema goes in the prompt."""
+    if auth == "api-key":
+        return False
+    return any(str(key).split("::")[0] == "cursor" for key in stored_logins(env, home))
+
+
 async def probe_auth(
-    auth: str, *, parent_env: Mapping[str, str | None] | None = None, home: str | None = None
+    auth: str,
+    *,
+    bin: str = GROK_BIN,
+    parent_env: Mapping[str, str | None] | None = None,
+    home: str | None = None,
 ) -> Json:
     env = os.environ if parent_env is None else parent_env
     if auth == "api-key":
         return dict(ok=bool(env.get(GROK_KEY_VAR)), login_cmd="export XAI_API_KEY=...")
+    # A stored login can be expired or belong to an earlier CLI, so ask the CLI.
+    exit, stdout = await probe_process(
+        bin, ["whoami", "--format", "json"], child_env(dict(auth=auth), parent_env)
+    )
     try:
-        parsed = loads(Path(auth_file_path(env, home)).read_text(encoding="utf-8"))
-        ok = isinstance(parsed, dict) and bool(parsed)
-    except (OSError, ValueError):
-        ok = False
-    return dict(ok=ok, login_cmd="grok login")
+        status = rec(loads(stdout)).get("isAuthenticated")
+    except ValueError:
+        status = None
+    if isinstance(status, bool) and not exit.timed_out:
+        return dict(ok=status, login_cmd="grok login")
+    # A CLI without `whoami --format json`: fall back to the stored login.
+    ran = exit.error is None and not exit.timed_out
+    logged_out = re.search(r"not logged in", stdout, re.I) is not None
+    return dict(
+        ok=ran and not logged_out and bool(stored_logins(env, home)), login_cmd="grok login"
+    )
 
 
 async def list_models(

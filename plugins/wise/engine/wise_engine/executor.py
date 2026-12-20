@@ -89,7 +89,7 @@ from .steps.gate import APPROVAL_OPTIONS, build_gate, decide_gate, is_gate_step
 Json = dict[str, Any]
 DEFAULT_CAPS: Json = {
     "global": 4,
-    "harness": {"claude": 2, "codex": 1, "cursor": 1, "grok": 1, "antigravity": 1},
+    "harness": {"claude": 2, "codex": 1, "grok": 1, "antigravity": 1},
 }
 WORKFLOW_BRANCH_COMPONENT_MAX = 80
 

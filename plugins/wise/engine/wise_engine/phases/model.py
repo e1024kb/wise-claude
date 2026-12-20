@@ -33,7 +33,6 @@ from .common import (
     unit_base_ref,
     unit_key,
 )
-from .trailers import strip_cursor_trailers
 
 NO_AGENT_RUNTIME = "no agent starter configured; model phases skipped"
 
@@ -513,7 +512,6 @@ async def implement_phase(ctx: Json) -> Json:
     before = await _commit_count(ctx, _branch_range(ctx))
     if before is None:
         return fail(f"implement: cannot resolve the base range {_branch_range(ctx)}")
-    start = await head_sha(ctx)
     run = await _run_child(
         ctx,
         "implement",
@@ -524,8 +522,6 @@ async def implement_phase(ctx: Json) -> Json:
     failed = _child_failure(ctx, "implement", run)
     if failed is not None:
         return failed
-    if run["resolved"]["harness"] == "cursor" and start:
-        await strip_cursor_trailers(ctx, start)
     extra, cursors = _extra(run), _cursor_patch(ctx, "implement", run)
     output = parse_implement(run["outcome"].get("json"))
     if output is None:
@@ -639,8 +635,6 @@ async def fix_phase(ctx: Json) -> Json:
     failed = _child_failure(ctx, "fix", run)
     if failed is not None:
         return failed
-    if run["resolved"]["harness"] == "cursor" and before:
-        await strip_cursor_trailers(ctx, before)
     extra, cursors = _extra(run), _cursor_patch(ctx, "fix", run)
     output = parse_fix(run["outcome"].get("json"))
     if output is None:

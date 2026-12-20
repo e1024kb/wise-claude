@@ -55,9 +55,6 @@ if harness == "codex":
     emit(dict(type="thread.started", thread_id="fake-thread"))
     emit(dict(type="item.completed", item=dict(type="agent_message", text=json.dumps(value))))
     emit(dict(type="turn.completed", usage=dict(input_tokens=10, output_tokens=20)))
-elif harness == "cursor":
-    emit(dict(type="system", subtype="init", model="fake-model"))
-    emit(dict(type="result", subtype="success", is_error=False, session_id="fake-session", result=json.dumps(value)))
 elif harness == "antigravity":
     emit(dict(event="init", conversation_id="fake-session", init=dict(cwd=os.getcwd(), tools=[])))
     emit(dict(event="result", result=dict(conversation_id="fake-session", status="SUCCESS", response=json.dumps(value), structured_output=value, usage=dict(input_tokens=10, output_tokens=20, cache_read_tokens=3))))
@@ -66,7 +63,7 @@ else:
 """
 
 
-@pytest.mark.parametrize("harness", ["codex", "cursor", "grok", "antigravity"])
+@pytest.mark.parametrize("harness", ["codex", "grok", "antigravity"])
 @pytest.mark.parametrize("large", [False, True])
 def test_provider_roundtrip_argv_stdin_schema_env_and_cleanup(tmp_path, harness, large):
     async def run():
@@ -81,6 +78,7 @@ def test_provider_roundtrip_argv_stdin_schema_env_and_cleanup(tmp_path, harness,
             bin=binary,
             parent_env={
                 "PATH": os.environ.get("PATH", ""),
+                "HOME": str(tmp_path / "home"),
                 "ANTHROPIC_API_KEY": "dummy-never-inherited",
                 "UNRELATED_SECRET": "dummy",
             },
@@ -99,10 +97,6 @@ def test_provider_roundtrip_argv_stdin_schema_env_and_cleanup(tmp_path, harness,
             assert not Path(value["schema_path"]).exists()
             assert value["argv"][-1] == ("-" if large else module.compose_prompt(req))
             assert value["stdin"] == (module.compose_prompt(req) if large else "")
-        elif harness == "cursor":
-            assert value["stdin"] == module.compose_prompt(req)
-            assert "--workspace" in value["argv"]
-            assert result["model"] == "fake-model"
         elif harness == "antigravity":
             assert ("-p" in value["argv"]) is not large
             assert ("--input-format" in value["argv"]) is large
@@ -120,6 +114,51 @@ def test_provider_roundtrip_argv_stdin_schema_env_and_cleanup(tmp_path, harness,
                 assert not Path(value["prompt_path"]).exists()
             else:
                 assert value["argv"][1] == "ping"
+            assert json.loads(value["argv"][value["argv"].index("--json-schema") + 1]) == SCHEMA
+
+    asyncio.run(run())
+
+
+def test_grok_cursor_login_puts_the_schema_in_the_prompt(tmp_path):
+    async def run():
+        module, start = provider("grok")
+        home = tmp_path / "home"
+        (home / ".grok").mkdir(parents=True)
+        (home / ".grok/auth.json").write_text(json.dumps({"cursor::id": {"key": "dummy"}}))
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+        binary = fake_binary(
+            tmp_path,
+            "import json, sys\n"
+            "answer = json.dumps(dict(argv=sys.argv[1:]))\n"
+            "print(json.dumps(dict(type='text', data=answer)))\n"
+            "print(json.dumps(dict(type='end', stopReason='end_turn', sessionId='s')))\n",
+        )
+        handle = await start(
+            request(tmp_path, schema=SCHEMA), lambda event: None, bin=binary, parent_env=env
+        )
+        result = await asyncio.wait_for(handle.done, 5)
+        assert result["exit"] == "ok", result
+        argv = result["json"]["argv"]
+        assert "--json-schema" not in argv
+        assert argv[1].startswith("ping\n\n") and argv[1].endswith(module.dumps(SCHEMA))
+        assert module.schema_in_prompt("subscription", env)
+        assert not module.schema_in_prompt("api-key", env)
+        assert not module.schema_in_prompt("subscription", {"HOME": str(tmp_path / "none")})
+        (home / ".grok/auth.json").write_text(json.dumps({"https://auth.x.ai::id": {}}))
+        assert not module.schema_in_prompt("subscription", env)
+
+        prose = fake_binary(
+            tmp_path,
+            "import json\n"
+            "print(json.dumps(dict(type='text', data='no json here')))\n"
+            "print(json.dumps(dict(type='end', stopReason='end_turn', sessionId='s')))\n",
+            name="fake-prose",
+        )
+        (home / ".grok/auth.json").write_text(json.dumps({"cursor": {}}))
+        handle = await start(
+            request(tmp_path, schema=SCHEMA), lambda event: None, bin=prose, parent_env=env
+        )
+        assert (await asyncio.wait_for(handle.done, 5))["exit"] == "error"
 
     asyncio.run(run())
 
@@ -244,7 +283,7 @@ assert sys.stdin.read() == ""
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("harness", ["codex", "cursor", "grok", "antigravity"])
+@pytest.mark.parametrize("harness", ["codex", "grok", "antigravity"])
 def test_nonstring_resume_warns(tmp_path, harness):
     async def run():
         _, start = provider(harness)
@@ -257,8 +296,6 @@ def test_nonstring_resume_warns(tmp_path, harness):
         )
         result = await handle.done
         assert "ignored non-string resume cursor" in result["warnings"]
-        if harness == "cursor":
-            assert "cursor does not support max_turns" in result["warnings"]
 
     asyncio.run(run())
 
@@ -268,7 +305,6 @@ def test_nonstring_resume_warns(tmp_path, harness):
     [
         ("claude", "ANTHROPIC_API_KEY"),
         ("codex", "OPENAI_API_KEY"),
-        ("cursor", "CURSOR_API_KEY"),
         ("grok", "XAI_API_KEY"),
         ("antigravity", "GEMINI_API_KEY"),
     ],
@@ -292,10 +328,10 @@ def test_api_key_probes_require_provider_key(harness, key):
         ("codex", "Logged in using ChatGPT", 0, True),
         ("codex", "Not logged in", 0, False),
         ("codex", "Logged in using ChatGPT", 1, False),
-        ("cursor", '{"isAuthenticated":true}', 0, True),
-        ("cursor", '{"isAuthenticated":true}', 1, False),
-        ("cursor", '{"isAuthenticated":false}', 0, False),
-        ("cursor", "invalid", 0, False),
+        ("grok", '{"isAuthenticated":true}', 0, True),
+        ("grok", '{"isAuthenticated":false}', 0, False),
+        ("grok", '{"isAuthenticated":false}', 1, False),
+        ("grok", "Not logged in", 0, False),
         ("antigravity", "Signed in as someone (Google OAuth).", 0, True),
         ("antigravity", "Not signed in.", 1, False),
     ],
@@ -306,18 +342,19 @@ def test_subscription_cli_probes(tmp_path, harness, output, code, expected):
         expected_argv = {
             "claude": ["auth", "status"],
             "codex": ["login", "status"],
-            "cursor": ["status", "--format", "json"],
+            "grok": ["whoami", "--format", "json"],
             "antigravity": ["login", "--status"],
         }[harness]
         binary = fake_binary(
             tmp_path,
             f"import sys\nassert sys.argv[1:] == {expected_argv!r}\nprint({output!r}, file={'sys.stderr' if harness == 'codex' else 'sys.stdout'})\nsys.exit({code})\n",
         )
-        result = await module.probe_auth("subscription", bin=binary, parent_env={})
+        env = {"HOME": str(tmp_path / "home")}
+        result = await module.probe_auth("subscription", bin=binary, parent_env=env)
         assert result["ok"] is expected
         assert "login" in result["login_cmd"]
         assert not (
-            await module.probe_auth("subscription", bin=binary + ".missing", parent_env={})
+            await module.probe_auth("subscription", bin=binary + ".missing", parent_env=env)
         )["ok"]
 
     asyncio.run(run())
@@ -331,7 +368,15 @@ def test_file_login_probes_and_paths(tmp_path, harness):
         home = str(tmp_path / "override")
         expected = Path(home) / ".grok/auth.json"
         assert module.auth_file_path(env, home) == str(expected)
-        assert not (await module.probe_auth("subscription", parent_env=env, home=home))["ok"]
+        # A CLI without `whoami --format json`: the stored login decides.
+        legacy = fake_binary(
+            tmp_path, "import sys\nprint('unknown option', file=sys.stderr)\nsys.exit(2)\n"
+        )
+
+        async def probe():
+            return await module.probe_auth("subscription", bin=legacy, parent_env=env, home=home)
+
+        assert not (await probe())["ok"]
         expected.parent.mkdir(parents=True)
         for value, wanted in [
             (None, False),
@@ -341,11 +386,9 @@ def test_file_login_probes_and_paths(tmp_path, harness):
             ({"unrelated": 1}, harness == "grok"),
         ]:
             expected.write_text(json.dumps(value))
-            assert (await module.probe_auth("subscription", parent_env=env, home=home))[
-                "ok"
-            ] is wanted
+            assert (await probe())["ok"] is wanted
         expected.write_text("invalid")
-        assert not (await module.probe_auth("subscription", parent_env=env, home=home))["ok"]
+        assert not (await probe())["ok"]
         env["GROK_HOME"] = str(tmp_path / "configured")
         assert module.auth_file_path(env, home) == str(tmp_path / "configured" / "auth.json")
 
@@ -358,7 +401,8 @@ def test_registry_and_efforts():
         assert adapter_for(harness).id == harness
         for effort in EFFORTS:
             adapter_for(harness).effort_map(effort)
-    assert adapter_for("cursor").bin == "cursor-agent"
+    assert adapter_for("grok").bin == "grok"
+    assert adapter_for("grok").effort_map("max") == "xhigh"
     assert not has_adapter("unknown")
     with pytest.raises(AdapterError) as raised:
         adapter_for("unknown")
@@ -450,17 +494,10 @@ def test_grok_pretty_json_reassembles_unicode_bytes():
     "harness,output,code,expected",
     [
         (
-            "cursor",
-            "Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\n",
-            0,
-            ["auto", "composer-2.5"],
-        ),
-        ("cursor", "auto - Auto (default)\n", 1, []),
-        (
             "grok",
-            "Available models:\n  * grok-4.6 (default)\n  - grok-4.5\n",
+            "Available models:\n  - default\n  * grok-4.7 (default)\n  - composer-2.5\n",
             0,
-            ["grok-4.6", "grok-4.5"],
+            ["grok-4.7", "composer-2.5"],
         ),
         ("grok", "Not logged in\n", 0, []),
         ("grok", "Available models:\n  - grok-4.5\n", 1, []),
@@ -475,7 +512,7 @@ def test_model_listing_probes(tmp_path, harness, output, code, expected):
         )
         rows = await module.list_models(bin=binary, parent_env={})
         assert [row["id"] for row in rows] == expected
-        assert all(row["efforts"] == [] for row in rows)
+        assert all(row["efforts"] == ["low", "medium", "high", "xhigh"] for row in rows)
         adapter = adapter_for(harness)
         assert adapter.models is module.list_models
         assert await module.list_models(bin=binary + ".missing", parent_env={}) == []

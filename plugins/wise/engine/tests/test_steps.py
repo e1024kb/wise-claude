@@ -82,9 +82,8 @@ def test_build_request_defaults_and_overrides(tmp_path: Path) -> None:
     for policy in ("engine-only", "inherit"):
         params["step"]["mcp"] = policy
         assert build_run_req(params)["mcp_policy"] == policy
-    for harness, effort in (("cursor", "high"), ("claude", "")):
-        params["resolved"].update(harness=harness, effort=effort)
-        assert "effort" not in build_run_req(params)
+    params["resolved"].update(harness="claude", effort="")
+    assert "effort" not in build_run_req(params)
 
 
 def test_project_system_prompt_loads_both_instruction_formats_and_requires_inheritance(
