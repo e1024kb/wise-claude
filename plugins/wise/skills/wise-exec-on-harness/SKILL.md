@@ -109,7 +109,8 @@ usage line, nothing else, and stop:
 | condition | message |
 |---|---|
 | an option name (`--on`, `--model`, `--effort`, `--mode`, `--p`, `--prompt`) appears inside a prompt that was NOT introduced by `--p` / `--prompt` | `Rejected: options must precede the prompt; put free text last or after --p.` |
-| `--on` value outside the five supported harnesses (and not `ask`) | `Unknown --on value: <value>` |
+| `--on gemini` | `Unknown --on value: gemini (gemini was removed: use antigravity)` |
+| any other `--on` value outside the five supported harnesses (and not `ask`) | `Unknown --on value: <value>` |
 | `--effort` outside the five words (and not `ask`) | `Unknown --effort value: <value>` |
 | `--mode` outside `ask\|auto\|full` | `Unknown --mode value: <value>` |
 | any other `--option` before the prompt | `Unknown option: <token>` |
@@ -221,7 +222,7 @@ Cancellation at either question stops the skill with
 Single-choice picker `Permission mode for the child?`, header `Mode`:
 
 1. `auto (Recommended)` — "Edits inside the working tree without asking;
-   destructive or out-of-tree actions are refused." → `auto`
+   the harness decides which other actions it refuses or stops for." → `auto`
 2. `ask` — "Every tool call that needs approval is relayed to you here as a
    gate." → `approval-required`
 3. `full` — "No permission gates. Use for trusted, self-contained tasks." →

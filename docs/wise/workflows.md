@@ -1071,6 +1071,9 @@ Antigravity does not expand variables in a server environment, so its private fi
 timeout, cancellation or startup failure. The Antigravity adapter also removes the tool cache that `agy` writes for the temporary server.
 Antigravity accepts `mcp: engine-only` but cannot apply it: the child also loads the
 MCP servers of the user's own `agy` configuration.
+`agy` also starts the servers of a `.agents/mcp_config.json` file in the working directory
+or in an added directory, with no trust step. The step result then has a warning that names the file.
+Do not run an Antigravity step on a checkout that you do not trust.
 Cursor and Grok reject explicit
 `mcp: engine-only` because their supported registration routes also inherit
 provider-configured servers. This field remains a Claude-specific isolation

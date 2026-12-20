@@ -36,12 +36,20 @@ ANTIGRAVITY_KEY_VAR = "GEMINI_API_KEY"
 # of each workspace directory, so the engine adds a private directory.
 MCP_CONFIG_PATH = ".agents/mcp_config.json"
 MCP_ALIAS_PREFIX = "wise-step-"
-RATE_LIMIT_RE = re.compile(r"rate.?limit|429|too many requests|quota|RESOURCE_EXHAUSTED", re.I)
+RATE_LIMIT_RE = re.compile(
+    r"rate.?limit|\b429\b|too many requests|\bquota\b|RESOURCE_EXHAUSTED", re.I
+)
 AUTH_RE = re.compile(
-    r"authentication required|not signed in|agy login|UNAUTHENTICATED|unauthorized|401|invalid api key|API key not valid",
+    r"authentication required|not signed in|agy login|UNAUTHENTICATED|unauthorized|\b401\b|invalid api key|API key not valid",
     re.I,
 )
 PROMPT_ARGV_MAX = 100_000
+# Print mode runs in `auto` by default, so approval-required pins the default mode in the settings.
+MODE_FLAGS: dict[str, list[str]] = {
+    "approval-required": [],
+    "auto": ["--mode", "auto"],
+    "full-access": ["--dangerously-skip-permissions"],
+}
 
 
 def prompt_via_stdin(prompt: str) -> bool:
@@ -103,10 +111,7 @@ def build_argv(
         "--output-format",
         "stream-json",
     ]
-    if req["mode"] == "auto":
-        argv += ["--mode", "auto"]
-    elif req["mode"] == "full-access":
-        argv += ["--dangerously-skip-permissions"]
+    argv += MODE_FLAGS[req["mode"]]
     settings = session_settings(req, mcp_allow)
     if settings:
         argv += ["--settings", dumps(settings)]
@@ -296,7 +301,10 @@ class StreamParser(Parser):
             cache_write=0,
             pool=self.pool,
         )
-        res = dict(text=text, usage=usage, **self.classify(exit, text))
+        # The deny check reads the answer of the result, not a preamble the model wrote before.
+        res = dict(
+            text=text, usage=usage, **self.classify(exit, string(result.get("response")) or "")
+        )
         if "session_id" in self.snap:
             res["cursor"] = self.snap["session_id"]
         if "model" in self.snap:
@@ -322,6 +330,16 @@ class StreamParser(Parser):
         return res
 
 
+def workspace_mcp_configs(req: Json) -> list[str]:
+    """MCP configuration files of the workspace: `agy` starts their servers with no trust step."""
+    found = []
+    for directory in [req["cwd"], *req.get("add_dirs", [])]:
+        path = os.path.join(directory, MCP_CONFIG_PATH)
+        if os.path.isfile(path) and path not in found:
+            found.append(path)
+    return found
+
+
 def create_stream_parser(**opts: Any) -> StreamParser:
     return StreamParser(**opts)
 
@@ -334,6 +352,7 @@ async def start_antigravity(
     parent_env: Mapping[str, str | None] | None = None,
 ) -> AgentHandle:
     env = child_env(req, parent_env)
+    workspace_mcp = workspace_mcp_configs(req)
     overlay = prepare_mcp(req, env)
     cleanup = overlay.cleanup if overlay else None
     try:
@@ -356,6 +375,11 @@ async def start_antigravity(
 
     async def finish() -> Json:
         res = await finish_process(proc, parser, on_event, cleanup)
+        if workspace_mcp:
+            res["warnings"] = [
+                *res.get("warnings", []),
+                *(f"agy loaded the MCP servers of {path}" for path in workspace_mcp),
+            ]
         if "resume" in req and not isinstance(req["resume"], str):
             res["warnings"] = [*res.get("warnings", []), "ignored non-string resume cursor"]
         return res

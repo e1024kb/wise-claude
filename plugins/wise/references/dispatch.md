@@ -40,6 +40,8 @@ Grammar, anywhere in `$ARGUMENTS`:
 ```
 
 - `<harness>` is one of `claude`, `codex`, `cursor`, `grok`, `antigravity`.
+  `gemini` was removed: for that value, print `gemini was removed: use
+  antigravity` and stop.
 - `<model>` is a catalog id (or Claude alias); omitted: the harness's
   first catalog entry.
 - `<effort>` is `low|medium|high|xhigh|max`; omitted: no effort flag.

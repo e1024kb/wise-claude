@@ -512,8 +512,9 @@ def retired_harness_answers(answers: Json) -> dict[str, str]:
     """
     out: dict[str, str] = {}
     for key, value in answers.items():
-        if key.startswith("harness.") and _answer_string(value) in RETIRED_HARNESSES:
-            out[key] = _answer_string(value) or ""
+        name = value[0] if isinstance(value, list) and len(value) == 1 else value
+        if key.startswith("harness.") and isinstance(name, str) and name in RETIRED_HARNESSES:
+            out[key] = name
         elif key.startswith("permissions.") and key[12:] in RETIRED_HARNESSES:
             out[key] = key[12:]
     return out

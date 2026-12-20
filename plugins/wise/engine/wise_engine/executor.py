@@ -491,6 +491,13 @@ class Executor:
         return park is not None and self.timers.now() < park["until"]
 
     def harness_free(self, harness: str) -> bool:
+        if harness not in self.in_flight:
+            # A stored run can name a harness that this build no longer has.
+            raise domain_error(
+                "HARNESS_UNAVAILABLE",
+                f'no adapter for harness "{harness}"{retired_harness_hint(harness)}',
+                {"harness": harness},
+            )
         return (
             not self.is_parked(harness)
             and self.in_flight[harness] < self.caps["harness"].get(harness, 1)

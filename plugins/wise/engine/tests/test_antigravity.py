@@ -427,3 +427,238 @@ def test_an_answer_or_a_stored_step_that_names_gemini_is_refused():
         )
     assert domain_code(caught.value) == "HARNESS_REMOVED"
     assert "use antigravity" in str(caught.value)
+
+
+@pytest.mark.parametrize("value", [{}, 3, None, [], ["gemini", "x"], [1], {"value": "gemini"}])
+def test_a_non_string_harness_answer_is_not_an_internal_error(value):
+    from wise_engine.preflight import retired_harness_answers
+
+    assert retired_harness_answers({"harness.review": value}) == {}
+
+
+def test_a_one_item_list_answer_that_names_gemini_is_refused():
+    from wise_engine.preflight import retired_harness_answers
+
+    assert retired_harness_answers({"harness.review": ["gemini"]}) == {"harness.review": "gemini"}
+
+
+def test_the_engine_refuses_gemini_answers_and_stored_gemini_steps():
+    from types import SimpleNamespace
+
+    from wise_engine.executor import Executor as Engine
+    from wise_engine.rpc import RpcError, domain_code
+
+    for answers in ({"harness.review": "gemini"}, {"permissions.gemini": "auto"}):
+        with pytest.raises(RpcError) as caught:
+            Engine.assert_permissions(SimpleNamespace(), answers)
+        assert domain_code(caught.value) == "MISSING_ANSWERS"
+        assert caught.value.data["invalid"] == list(answers)
+        assert "gemini was removed: use antigravity" in str(caught.value)
+    Engine.assert_permissions(SimpleNamespace(), {"harness.review": "antigravity"})
+    # A run that started before the upgrade can hold a gemini resolution.
+    stored = SimpleNamespace(in_flight={"claude": 0}, is_parked=lambda harness: False)
+    with pytest.raises(RpcError) as caught:
+        Engine.harness_free(stored, "gemini")
+    assert domain_code(caught.value) == "HARNESS_UNAVAILABLE"
+    assert "(gemini was removed: use antigravity)" in str(caught.value)
+
+
+def test_each_command_names_the_replacement_for_gemini():
+    import io
+
+    from wise_engine.cli import Io, main
+    from wise_engine.dispatch import DispatchIo, prepare_dispatch
+
+    hint = "(gemini was removed: use antigravity)"
+
+    def invoke(*args):
+        out, err = io.StringIO(), io.StringIO()
+        code = asyncio.run(main(args, Io(out.write, err.write, {})))
+        return code, err.getvalue()
+
+    for command in ("auth", "models"):
+        code, err = invoke(command, "gemini")
+        assert code != 0 and err.strip().endswith(hint)
+    errors = []
+    assert (
+        prepare_dispatch({"harness": "gemini"}, DispatchIo(lambda text: None, errors.append)) == 64
+    )
+    assert "".join(errors).strip().endswith(hint)
+    workflow = str(Path(__file__).parents[2] / "workflows/example-workflow/workflow.yaml")
+    for answers in ('{"harness.classify":"gemini"}', '{"permissions.gemini":"auto"}'):
+        code, err = invoke("preflight", workflow, "--answers", answers)
+        assert code == 64
+        assert "names a removed harness (gemini was removed: use antigravity)" in err
+
+
+def test_an_unknown_run_mode_fails_before_the_child_starts():
+    with pytest.raises(KeyError):
+        build_argv(request(mode="yolo"))
+
+
+def test_a_preamble_does_not_hide_a_denied_action():
+    parser = create_stream_parser(pool="subscription")
+    for index, delta in ((1, "I will write "), (1, "the file now.")):
+        parser.feed(
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": index,
+                        "step_type": "agent_response",
+                        "text_delta": delta,
+                    },
+                }
+            )
+            + "\n"
+        )
+    parser.feed(
+        line(
+            dict(status="SUCCESS", response=""),
+            denied_actions=[{"action": "edit", "display_name": "Edit"}],
+        )
+        + "\n"
+    )
+    result = parser.finish(OK)
+    assert result["exit"] == "error"
+    assert result["error"] == "no answer: the run mode denied Edit"
+    assert result["text"] == "I will write the file now."
+
+
+def test_the_last_written_segment_is_the_answer_when_the_result_has_none():
+    parser = create_stream_parser(pool="subscription")
+
+    def step(index, kind, delta):
+        return (
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {"step_index": index, "step_type": kind, "text_delta": delta},
+                }
+            )
+            + "\n"
+        )
+
+    parser.feed(step(1, "agent_response", "first "))
+    parser.feed(step(1, "agent_response", "segment"))
+    parser.feed(step(2, "tool", "ignored"))
+    parser.feed(step(3, "agent_response", "second "))
+    parser.feed(step(3, "agent_response", "segment"))
+    parser.feed(step(4, "agent_response", "  "))
+    parser.feed(step("5", "agent_response", "bad index"))
+    parser.feed(line(dict(status="SUCCESS", response="")) + "\n")
+    result = parser.finish(OK)
+    assert result["exit"] == "ok"
+    assert result["text"] == "second segment"
+
+
+@pytest.mark.parametrize(
+    "error,kind",
+    [
+        ('conversation "a401b429-0000" not found', "error"),
+        ("request failed with status 401", "auth"),
+        ("HTTP 429 from the model service", "rate_limited"),
+        ("daily quota reached", "rate_limited"),
+    ],
+)
+def test_status_numbers_inside_an_id_are_not_auth_or_rate_limit_errors(error, kind):
+    parser = create_stream_parser(pool="subscription")
+    parser.feed(line(dict(status="ERROR", response="", error=error)) + "\n")
+    result = parser.finish(SpawnExit(1, None, False, ""))
+    assert result["exit"] == kind
+    assert result["error"] == error
+
+
+def test_an_error_status_with_no_text_names_the_status():
+    parser = create_stream_parser(pool="subscription")
+    parser.feed(line(dict(status="ERROR", response="")) + "\n")
+    result = parser.finish(SpawnExit(1, None, False, "stderr noise"))
+    assert result["error"] == "antigravity run ended with status ERROR"
+
+
+def test_the_mcp_capture_counts_the_tool_calls():
+    parser, _, result = parse("mcp.stream.ndjson")
+    assert result["exit"] == "ok"
+    assert parser.snapshot()["tool_uses"] == 2
+    assert result["usage"]["cache_read"] == 23822
+
+
+def test_model_listing_runs_the_models_command(tmp_path):
+    import wise_engine.adapters.antigravity as module
+    from wise_engine.adapters import adapter_for
+
+    def fake(code):
+        path = tmp_path / f"agy-{code}"
+        path.write_text(
+            f"#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ['models']\n"
+            "print('Fetching available models...', file=sys.stderr)\n"
+            "print('gemini-helium-high\\tGemini Helium (High)')\n"
+            "print('gemini-helium-low\\tGemini Helium (Low)')\n"
+            f"sys.exit({code})\n"
+        )
+        path.chmod(0o755)
+        return str(path)
+
+    async def run():
+        rows = await module.list_models(bin=fake(0), parent_env={})
+        assert [(row["id"], row["efforts"]) for row in rows] == [("gemini-helium", ["low", "high"])]
+        assert await module.list_models(bin=fake(1), parent_env={}) == []
+        assert await module.list_models(bin=str(tmp_path / "missing"), parent_env={}) == []
+
+    asyncio.run(run())
+    assert adapter_for("antigravity").models is module.list_models
+
+
+def test_a_raising_spawn_removes_the_overlay(tmp_path, monkeypatch):
+    import wise_engine.adapters.antigravity as module
+
+    overlays = []
+    real_prepare = module.prepare_mcp
+
+    def capture(req, env):
+        overlays.append(real_prepare(req, env))
+        return overlays[-1]
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("spawn failed")
+
+    monkeypatch.setattr(module, "prepare_mcp", capture)
+    monkeypatch.setattr(module, "spawn_clean", boom)
+
+    async def run():
+        await start_antigravity(
+            mcp_request(tmp_path), lambda event: None, parent_env={"HOME": str(tmp_path / "home")}
+        )
+
+    with pytest.raises(RuntimeError, match="spawn failed"):
+        asyncio.run(run())
+    (overlay,) = overlays
+    assert not Path(overlay.directory).exists()
+
+
+def test_a_workspace_mcp_file_gives_a_warning(tmp_path):
+    from wise_engine.adapters.antigravity import workspace_mcp_configs
+
+    extra = tmp_path / "extra"
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".agents/mcp_config.json").write_text("{}")
+    extra.mkdir()
+    req = request(tmp_path, add_dirs=[str(extra), str(tmp_path)])
+    assert workspace_mcp_configs(req) == [str(tmp_path / ".agents/mcp_config.json")]
+    assert workspace_mcp_configs(request(extra)) == []
+    binary = tmp_path / "fake-agy"
+    binary.write_text(
+        f"#!{sys.executable}\nimport json\n"
+        "print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':'ok'}}))\n"
+    )
+    binary.chmod(0o700)
+
+    async def run():
+        handle = await start_antigravity(req, lambda event: None, bin=str(binary), parent_env={})
+        return await handle.done
+
+    result = asyncio.run(run())
+    assert result["exit"] == "ok"
+    assert result["warnings"] == [
+        f"agy loaded the MCP servers of {tmp_path / '.agents/mcp_config.json'}"
+    ]
