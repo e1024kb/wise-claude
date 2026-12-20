@@ -10,7 +10,7 @@ from typing import Any
 from .adapter_types import Adapter, Json
 from .adapters import adapter_for, has_adapter
 from .adapters._common import dumps
-from .constants import EFFORTS, HARNESSES, RUN_MODES
+from .constants import EFFORTS, HARNESSES, RUN_MODES, retired_harness_hint
 from .models import catalog_model, default_model, discover_models, merged_catalog
 from .steps.agent import headline, project_system_prompt
 
@@ -37,7 +37,10 @@ async def cmd_models(
     names = list(positional or HARNESSES)
     for name in names:
         if name not in HARNESSES:
-            io.err(f"models: unknown harness {name} (one of {', '.join(HARNESSES)})\n")
+            io.err(
+                f"models: unknown harness {name} (one of {', '.join(HARNESSES)})"
+                f"{retired_harness_hint(name)}\n"
+            )
             return 2
     discovered: Json = {}
     if flags.get("catalog-only") is not True:
@@ -69,7 +72,10 @@ async def cmd_models(
 def prepare_dispatch(flags: Json, io: DispatchIo) -> tuple[str, Json, list[str]] | int:
     harness = _string(flags.get("harness"))
     if harness is None or harness not in HARNESSES:
-        io.err(f"dispatch: --harness must be one of {', '.join(HARNESSES)}\n")
+        io.err(
+            f"dispatch: --harness must be one of {', '.join(HARNESSES)}"
+            f"{retired_harness_hint(harness)}\n"
+        )
         return 64
     if not has_adapter(harness):
         io.err(f"dispatch: no adapter for harness {harness}\n")

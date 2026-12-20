@@ -170,6 +170,8 @@ def test_discover_models_skips_missing_adapters_and_failures():
     }
 
     result = asyncio.run(
-        discover_models(["cursor", "cursor", "grok", "codex", "claude", "gemini"], adapters.get)
+        discover_models(
+            ["cursor", "cursor", "grok", "codex", "claude", "antigravity"], adapters.get
+        )
     )
     assert result == {"cursor": adapters["cursor"].rows}

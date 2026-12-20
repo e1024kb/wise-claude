@@ -68,7 +68,7 @@ def test_bundled_snapshot():
 
 def test_stage_order_and_explicit_answers():
     defn = definition()
-    ready = {"harnesses": ["claude", "codex", "cursor", "grok", "gemini"]}
+    ready = {"harnesses": ["claude", "codex", "cursor", "grok", "antigravity"]}
     assert ids(p.build_questionary(defn, ready)) == [
         "worktree",
         "tuning-scope",
@@ -85,14 +85,20 @@ def test_stage_order_and_explicit_answers():
     harness_q = next(q for q in stage["questions"] if q["id"] == "harness.analyze-design")
     assert harness_q["label"] == "Which harness runs: Design spec?"
     # default first, then the canonical picker order, not the caller's order
-    shuffled = {"harnesses": ["gemini", "grok", "cursor", "codex", "claude"]}
+    shuffled = {"harnesses": ["antigravity", "grok", "cursor", "codex", "claude"]}
     for ctx in (ready, shuffled):
         q = next(
             q
             for q in p.build_questionary(defn, ctx, answer)["questions"]
             if q["id"] == "harness.analyze-design"
         )
-        assert [o["value"] for o in q["options"]] == ["claude", "codex", "cursor", "grok", "gemini"]
+        assert [o["value"] for o in q["options"]] == [
+            "claude",
+            "codex",
+            "cursor",
+            "grok",
+            "antigravity",
+        ]
     # Defaults describe recommendations; building the next stage requires submitted answers.
     assert ids(p.build_questionary(defn, ready, answer)) == ids(stage)
     answer.update(
@@ -685,7 +691,10 @@ def test_all_bundled_enum_inputs_are_choices():
             {"harness.analyze-design": "cursor"},
             dict(harness="cursor", model="grok-4.7-high-fast"),
         ),
-        ({"harness.analyze-design": "gemini"}, dict(harness="gemini", model="gemini-3.8-flash")),
+        (
+            {"harness.analyze-design": "antigravity"},
+            dict(harness="antigravity", model="gemini-helium", effort="high"),
+        ),
         (
             {"model.analyze-design": "claude-sonnet-5-5"},
             dict(harness="claude", model="claude-sonnet-5-5", effort="medium"),
@@ -770,7 +779,7 @@ def test_permissions_and_fallbacks():
     defn = {
         "steps": [
             dict(id="a", type="agent", group="g"),
-            dict(id="u", type="units", groups={"review": "r"}, fallback=["gemini"]),
+            dict(id="u", type="units", groups={"review": "r"}, fallback=["antigravity"]),
         ],
         "tuning": {
             "groups": [
@@ -785,7 +794,7 @@ def test_permissions_and_fallbacks():
         "codex",
         "cursor",
         "grok",
-        "gemini",
+        "antigravity",
     ]
     permissions = p.provider_permissions({"permissions": "full", "permissions.codex": "auto"})
     assert permissions["codex"] == "auto" and permissions["claude"] == "full-access"
@@ -1158,7 +1167,7 @@ def test_bundled_workflows_declare_the_canonical_question_order(workflow):
 
 def test_pages_hold_at_most_four_questions_and_never_straddle_a_stage():
     defn = definition()
-    ready = {"harnesses": ["claude", "codex", "cursor", "grok", "gemini"]}
+    ready = {"harnesses": ["claude", "codex", "cursor", "grok", "antigravity"]}
     first = p.build_questionary(defn, ready)
     assert first["pages"] == [
         ["worktree", "tuning-scope", "step-select", "input.ticket_id"],

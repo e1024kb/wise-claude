@@ -4,7 +4,7 @@
 > workflow engine that runs multi-step jobs across several AI coding CLIs, and
 > ready-made pipelines that take a ticket all the way to a merged PR.
 
-![version](https://img.shields.io/badge/version-7.9.0-blue)
+![version](https://img.shields.io/badge/version-8.0.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational)
 
@@ -15,8 +15,8 @@ three things:
    commit messages, commits, PRs, CI babysitting, ticket research and
    planning, PRDs and TRDs.
 2. **Workflows** - YAML files that describe a multi-step job. The wise engine
-   runs them in the background on `claude`, `codex`, `cursor-agent`, `gemini`
-   or `grok`, with the harness, model and effort you pick for each step.
+   runs them in the background on `claude`, `codex`, `cursor-agent`, `grok`
+   or `agy` (Antigravity), with the harness, model and effort you pick for each step.
    Several ship with the plugin, and you can write your own in minutes.
 3. **An agent roster** - SDLC role subagents (architect, software engineer,
    QA, security, SRE, product manager and more) that skills and workflows
@@ -106,7 +106,7 @@ the [plugin README](plugins/wise/README.md#commands).
 | Product and design docs | `wise-prd-architect`, `wise-trd-architect` | Author PRDs and TRDs when you ask for one. |
 | Writing style | `/wise-human-writing`, `/wise-ste`, `/wise-code-comments` | Keep PR bodies, tickets, chat messages and code comments readable and free of generated-text noise. Rewrite any text in ASD-STE100 Simplified Technical English. |
 | Autonomous building blocks | `/wise-pr-create-auto`, `/wise-pr-watch-auto`, `/wise-implement-plan-auto`, `/wise-simplify-auto` | Prompt-free variants of the commands above. They never stop to ask, so pipelines can chain them. |
-| Other harnesses | `/wise-exec-on-harness` | Run one prompt on `codex`, `cursor`, `gemini` or `grok` from inside your current session. |
+| Other harnesses | `/wise-exec-on-harness` | Run one prompt on `codex`, `cursor`, `grok` or `antigravity` from inside your current session. |
 | Session tools | `/wise-report`, `/wise-fork`, `/wise-profile`, `/wise-supervise` | Verified status reports, clean restarts after a session fork, token-budget profiles, and a watchdog for background agent teams. |
 | Messaging | `/wise-communicator` | Let sessions on this machine send each other info, context and requests through a local hub, with receipts. Off by default. See [Wise messaging](docs/wise/messaging.md). |
 | Self-improvement | `/wise-insights-mine`, `/wise-insights-refine`, `/wise-insights-reset` | Find tasks you repeat across sessions and turn them into personal skills, with your approval. Fully local. |
@@ -432,7 +432,7 @@ model, the settings and the limits.
 ## Harnesses, models and effort
 
 A workflow step can run on any of five provider CLIs: `claude`, `codex`,
-`cursor-agent`, `gemini` and `grok`. Each runs under your own login, so
+`cursor-agent`, `grok` and `agy` (Antigravity). Each runs under your own login, so
 subscription plans work without API keys. The host you talk to (Claude Code,
 Codex and so on) and the provider that runs a step are separate choices: you
 can conduct from Claude Code and run the fixes on Codex.
@@ -492,7 +492,7 @@ agent step can delegate to them too.
 - **Python 3.11+** for the workflow engine. The launcher installs pinned
   dependencies in its own managed environment. No Node, npm or Bun needed.
 - A logged-in provider CLI for every harness you pick (`claude`, `codex`,
-  `cursor-agent`, `gemini` or `grok`).
+  `cursor-agent`, `grok` or `agy`).
 - `/wise-init` run once per host.
 
 ## Troubleshooting

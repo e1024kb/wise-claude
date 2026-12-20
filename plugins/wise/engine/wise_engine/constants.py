@@ -45,8 +45,17 @@ EVENT_TYPES = (
 )
 
 # Picker order for every harness question and inventory: claude, codex,
-# cursor, grok, gemini. Do not sort it.
-HARNESSES = ("claude", "codex", "cursor", "grok", "gemini")
+# cursor, grok, antigravity. Do not sort it.
+HARNESSES = ("claude", "codex", "cursor", "grok", "antigravity")
+
+# A harness the engine no longer runs, and the harness that replaces it.
+RETIRED_HARNESSES = {"gemini": "antigravity"}
+
+
+def retired_harness_hint(value: object) -> str:
+    replacement = RETIRED_HARNESSES.get(value) if isinstance(value, str) else None
+    return f" ({value} was removed: use {replacement})" if replacement else ""
+
 
 MCP_POLICIES = ("inherit", "engine-only")
 

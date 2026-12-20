@@ -4,7 +4,14 @@ import re
 from typing import Any
 
 from .branches import is_branch_name
-from .constants import EFFORT_PICKER_ORDER, GROUP_ORDER, HARNESSES, RUN_MODES, SHARED_INPUTS
+from .constants import (
+    EFFORT_PICKER_ORDER,
+    GROUP_ORDER,
+    HARNESSES,
+    RETIRED_HARNESSES,
+    RUN_MODES,
+    SHARED_INPUTS,
+)
 from .models import SOURCE_CATALOG, catalog_model, default_effort, default_model, merged_catalog
 from .scheduler import JS_WHITESPACE, evaluate_when_partial, when_conditions
 
@@ -496,6 +503,20 @@ def active_harnesses(
                 add(h)
     # One permission question per provider, always in the picker order.
     return sorted(out, key=HARNESSES.index)
+
+
+def retired_harness_answers(answers: Json) -> dict[str, str]:
+    """Answer ids that name a removed harness, each with that harness.
+
+    Such an answer is refused: it must never become the group default without a word.
+    """
+    out: dict[str, str] = {}
+    for key, value in answers.items():
+        if key.startswith("harness.") and _answer_string(value) in RETIRED_HARNESSES:
+            out[key] = _answer_string(value) or ""
+        elif key.startswith("permissions.") and key[12:] in RETIRED_HARNESSES:
+            out[key] = key[12:]
+    return out
 
 
 def provider_permissions(answers: Json) -> Json:

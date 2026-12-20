@@ -5,15 +5,15 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from pathlib import Path
 
 from .adapter_types import Adapter, Json
-from .constants import HARNESSES
+from .constants import HARNESSES, RETIRED_HARNESSES
 from .rpc import RpcError, domain_error
 
 LOGIN_CMDS = {
     "claude": "claude auth login",
     "codex": "codex login",
     "cursor": "cursor-agent login",
-    "gemini": "gemini (interactive, then /auth)",
     "grok": "grok login",
+    "antigravity": "agy login",
 }
 AdapterLookup = Callable[[str], Adapter | None]
 
@@ -105,6 +105,12 @@ async def logged_out_harnesses(harnesses: Sequence[str], lookup: AdapterLookup) 
 async def probe_harnesses(needs: Sequence[Json], lookup: AdapterLookup) -> None:
     for need in needs:
         harness = need["harness"]
+        if harness in RETIRED_HARNESSES:
+            raise domain_error(
+                "HARNESS_REMOVED",
+                f"harness {harness} was removed: use {RETIRED_HARNESSES[harness]}",
+                dict(harness=harness, replacement=RETIRED_HARNESSES[harness]),
+            )
         adapter = lookup(harness)
         if adapter is None:
             raise auth_required(harness, LOGIN_CMDS[harness], "no adapter in this build")

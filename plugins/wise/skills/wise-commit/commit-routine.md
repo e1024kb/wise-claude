@@ -73,7 +73,7 @@ recently-modified code so its edits get swept into this commit by §3's
 `git add -A`. The reference picks the route: the `code-simplifier` agent
 when this Claude Code session lists it, otherwise the same cleanup inline
 on the current model per `references/simplify-instructions.md` (Codex,
-Cursor, Gemini, Grok, or Claude without the plugin). Neither route asks
+Cursor, Grok, Antigravity, or Claude without the plugin). Neither route asks
 anything or opens a model picker. Surface its summary verbatim and
 continue; the summary is mid-flight diagnostics, not a stop point. A
 clean working tree needs no simplify pass.

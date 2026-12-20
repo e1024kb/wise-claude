@@ -574,7 +574,7 @@ VALIDATION_CASES = [
                         "label": "Plan",
                         "description": "d",
                         "default": {"harness": "codex", "model": "gpt", "effort": "max"},
-                        "fallback": ["claude", "gemini"],
+                        "fallback": ["claude", "antigravity"],
                         "locked": False,
                         "options": [
                             {
@@ -600,7 +600,7 @@ VALIDATION_CASES = [
                             "default": {"harness": "codex", "model": "gpt", "effort": "max"},
                             "label": "Plan",
                             "description": "d",
-                            "fallback": ["claude", "gemini"],
+                            "fallback": ["claude", "antigravity"],
                             "locked": False,
                             "options": [
                                 {
@@ -630,7 +630,7 @@ VALIDATION_CASES = [
                 {
                     "level": "error",
                     "path": "tuning.groups[0].default.harness",
-                    "message": "harness must be one of claude | codex | cursor | grok | gemini",
+                    "message": "harness must be one of claude | codex | cursor | grok | antigravity",
                 }
             ]
         },
@@ -684,7 +684,7 @@ VALIDATION_CASES = [
                 {
                     "level": "error",
                     "path": "tuning.groups[0].fallback[0]",
-                    "message": "harness must be one of claude | codex | cursor | grok | gemini",
+                    "message": "harness must be one of claude | codex | cursor | grok | antigravity",
                 }
             ]
         },
@@ -1656,7 +1656,7 @@ VALIDATION_CASES = [
                 {
                     "level": "error",
                     "path": "steps[0].harness",
-                    "message": "harness must be one of claude | codex | cursor | grok | gemini",
+                    "message": "harness must be one of claude | codex | cursor | grok | antigravity",
                 }
             ]
         },
@@ -1724,7 +1724,7 @@ VALIDATION_CASES = [
                 {
                     "level": "error",
                     "path": "steps[0].fallback[0]",
-                    "message": "harness must be one of claude | codex | cursor | grok | gemini",
+                    "message": "harness must be one of claude | codex | cursor | grok | antigravity",
                 }
             ]
         },

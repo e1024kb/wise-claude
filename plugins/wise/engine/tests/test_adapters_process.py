@@ -58,16 +58,15 @@ if harness == "codex":
 elif harness == "cursor":
     emit(dict(type="system", subtype="init", model="fake-model"))
     emit(dict(type="result", subtype="success", is_error=False, session_id="fake-session", result=json.dumps(value)))
-elif harness == "gemini":
-    emit(dict(type="init", session_id="fake-session"))
-    emit(dict(type="message", role="assistant", content="answer: " + json.dumps(value)))
-    emit(dict(type="result", status="success", stats=dict(input_tokens=10, output_tokens=20)))
+elif harness == "antigravity":
+    emit(dict(event="init", conversation_id="fake-session", init=dict(cwd=os.getcwd(), tools=[])))
+    emit(dict(event="result", result=dict(conversation_id="fake-session", status="SUCCESS", response=json.dumps(value), structured_output=value, usage=dict(input_tokens=10, output_tokens=20, cache_read_tokens=3))))
 else:
     print(json.dumps(dict(text=json.dumps(value), structuredOutput=value, sessionId="fake-session", usage=dict(input_tokens=10, output_tokens=20)), indent=2))
 """
 
 
-@pytest.mark.parametrize("harness", ["codex", "cursor", "gemini", "grok"])
+@pytest.mark.parametrize("harness", ["codex", "cursor", "grok", "antigravity"])
 @pytest.mark.parametrize("large", [False, True])
 def test_provider_roundtrip_argv_stdin_schema_env_and_cleanup(tmp_path, harness, large):
     async def run():
@@ -104,10 +103,16 @@ def test_provider_roundtrip_argv_stdin_schema_env_and_cleanup(tmp_path, harness,
             assert value["stdin"] == module.compose_prompt(req)
             assert "--workspace" in value["argv"]
             assert result["model"] == "fake-model"
-        elif harness == "gemini":
+        elif harness == "antigravity":
             assert ("-p" in value["argv"]) is not large
-            assert value["stdin"] == (module.compose_prompt(req) if large else "")
-            assert result["warnings"] == ["JSON extracted from surrounding prose"]
+            assert ("--input-format" in value["argv"]) is large
+            assert value["stdin"] == (
+                module.stdin_message(module.compose_prompt(req)) if large else ""
+            )
+            assert json.loads(value["argv"][value["argv"].index("--json-schema") + 1]) == SCHEMA
+            assert result["cursor"] == "fake-session"
+            assert result["usage"]["cache_read"] == 3
+            assert "warnings" not in result
         else:
             assert value["stdin"] == ""
             if large:
@@ -239,7 +244,7 @@ assert sys.stdin.read() == ""
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("harness", ["codex", "cursor", "gemini", "grok"])
+@pytest.mark.parametrize("harness", ["codex", "cursor", "grok", "antigravity"])
 def test_nonstring_resume_warns(tmp_path, harness):
     async def run():
         _, start = provider(harness)
@@ -264,9 +269,8 @@ def test_nonstring_resume_warns(tmp_path, harness):
         ("claude", "ANTHROPIC_API_KEY"),
         ("codex", "OPENAI_API_KEY"),
         ("cursor", "CURSOR_API_KEY"),
-        ("gemini", "GEMINI_API_KEY"),
-        ("gemini", "GOOGLE_API_KEY"),
         ("grok", "XAI_API_KEY"),
+        ("antigravity", "GEMINI_API_KEY"),
     ],
 )
 def test_api_key_probes_require_provider_key(harness, key):
@@ -292,6 +296,8 @@ def test_api_key_probes_require_provider_key(harness, key):
         ("cursor", '{"isAuthenticated":true}', 1, False),
         ("cursor", '{"isAuthenticated":false}', 0, False),
         ("cursor", "invalid", 0, False),
+        ("antigravity", "Signed in as someone (Google OAuth).", 0, True),
+        ("antigravity", "Not signed in.", 1, False),
     ],
 )
 def test_subscription_cli_probes(tmp_path, harness, output, code, expected):
@@ -301,6 +307,7 @@ def test_subscription_cli_probes(tmp_path, harness, output, code, expected):
             "claude": ["auth", "status"],
             "codex": ["login", "status"],
             "cursor": ["status", "--format", "json"],
+            "antigravity": ["login", "--status"],
         }[harness]
         binary = fake_binary(
             tmp_path,
@@ -316,15 +323,13 @@ def test_subscription_cli_probes(tmp_path, harness, output, code, expected):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("harness", ["gemini", "grok"])
+@pytest.mark.parametrize("harness", ["grok"])
 def test_file_login_probes_and_paths(tmp_path, harness):
     async def run():
         module, _ = provider(harness)
         env = {"HOME": str(tmp_path / "user")}
         home = str(tmp_path / "override")
-        expected = Path(home) / (
-            ".gemini/oauth_creds.json" if harness == "gemini" else ".grok/auth.json"
-        )
+        expected = Path(home) / ".grok/auth.json"
         assert module.auth_file_path(env, home) == str(expected)
         assert not (await module.probe_auth("subscription", parent_env=env, home=home))["ok"]
         expected.parent.mkdir(parents=True)
@@ -341,13 +346,8 @@ def test_file_login_probes_and_paths(tmp_path, harness):
             ] is wanted
         expected.write_text("invalid")
         assert not (await module.probe_auth("subscription", parent_env=env, home=home))["ok"]
-        config = "GEMINI_CLI_HOME" if harness == "gemini" else "GROK_HOME"
-        env[config] = str(tmp_path / "configured")
-        assert module.auth_file_path(env, home) == str(
-            tmp_path
-            / "configured"
-            / (".gemini/oauth_creds.json" if harness == "gemini" else "auth.json")
-        )
+        env["GROK_HOME"] = str(tmp_path / "configured")
+        assert module.auth_file_path(env, home) == str(tmp_path / "configured" / "auth.json")
 
     asyncio.run(run())
 
@@ -415,7 +415,7 @@ def test_raw_events_reassemble_unicode_and_reject_non_json_constants(harness):
 
 
 def test_schema_by_instruction_uses_strict_json_and_rounds_large_numbers():
-    from wise_engine.adapters.gemini import extract_json
+    from wise_engine.adapters._common import extract_json
 
     assert not extract_json("NaN")["ok"]
     assert not extract_json("Infinity")["ok"]
@@ -485,7 +485,7 @@ def test_model_listing_probes(tmp_path, harness, output, code, expected):
 
 def test_adapters_without_a_listing_command_report_no_models():
     async def run():
-        for harness in ("claude", "codex", "gemini"):
+        for harness in ("claude", "codex"):
             adapter = adapter_for(harness)
             assert adapter.models is None
             assert await adapter.list_models() == []

@@ -16,6 +16,7 @@ from .yaml_compat import MISSING, js_items, js_json, js_string, parse_yaml, json
 
 from .constants import (
     HARNESSES,
+    retired_harness_hint,
     EFFORTS,
     AUTH_MODES,
     RUN_MODES,
@@ -172,6 +173,8 @@ def _enum_field(
     one_of: bool = True,
 ) -> None:
     message = f"{key} must be {'one of ' if one_of else ''}{' | '.join(values)}"
+    if key == "harness" and isinstance(raw, dict):
+        message += retired_harness_hint(raw.get(key))
     _field(iss, raw, out, path, key, lambda v: _one_of(values, v), message)
 
 
@@ -214,7 +217,10 @@ def _harness_list(iss: _Issues, raw: Any, path: str) -> list[str] | None:
         if _one_of(HARNESSES, value):
             out.append(value)
         else:
-            iss.error(f"{path}[{i}]", f"harness must be one of {' | '.join(HARNESSES)}")
+            iss.error(
+                f"{path}[{i}]",
+                f"harness must be one of {' | '.join(HARNESSES)}{retired_harness_hint(value)}",
+            )
     return out
 
 

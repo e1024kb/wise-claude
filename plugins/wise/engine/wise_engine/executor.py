@@ -27,7 +27,7 @@ from .channel import (
     start_stale_watch,
     write_checkpoint,
 )
-from .constants import HARNESSES, REPORT_KINDS
+from .constants import HARNESSES, REPORT_KINDS, retired_harness_hint
 from .context_files import persist_context
 from .daemon import (
     DaemonRuntime,
@@ -89,7 +89,7 @@ from .steps.gate import APPROVAL_OPTIONS, build_gate, decide_gate, is_gate_step
 Json = dict[str, Any]
 DEFAULT_CAPS: Json = {
     "global": 4,
-    "harness": {"claude": 2, "codex": 1, "cursor": 1, "gemini": 1, "grok": 1},
+    "harness": {"claude": 2, "codex": 1, "cursor": 1, "grok": 1, "antigravity": 1},
 }
 WORKFLOW_BRANCH_COMPONENT_MAX = 80
 
@@ -376,7 +376,9 @@ class Executor:
         adapter = self.get_adapter(harness)
         if adapter is None:
             raise domain_error(
-                "HARNESS_UNAVAILABLE", f'no adapter for harness "{harness}"', {"harness": harness}
+                "HARNESS_UNAVAILABLE",
+                f'no adapter for harness "{harness}"{retired_harness_hint(harness)}',
+                {"harness": harness},
             )
         if "adapters" not in self.opts:
             from .adapters import default_starter
@@ -1562,6 +1564,18 @@ class Executor:
         return {"accepted": True}
 
     def assert_permissions(self, answers: Json) -> None:
+        from .constants import RETIRED_HARNESSES
+        from .preflight import retired_harness_answers
+
+        retired = retired_harness_answers(answers)
+        if retired:
+            names = sorted(set(retired.values()))
+            hint = "; ".join(f"{name} was removed: use {RETIRED_HARNESSES[name]}" for name in names)
+            raise domain_error(
+                "MISSING_ANSWERS",
+                f"answer(s) name a removed harness ({hint}): {', '.join(retired)}",
+                dict(missing=list(retired), invalid=list(retired)),
+            )
         invalid = invalid_provider_permission_answers(answers)
         if invalid:
             raise domain_error(

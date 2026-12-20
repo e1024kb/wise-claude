@@ -61,7 +61,7 @@ Source of truth for the `/wise-pr-watch-auto` skill.
   read each handler file and follow it in THIS conversation. `task` =
   dispatch each handler to a fresh `Task` subagent (current model) that
   returns only its verdict line. `task` on a session without a subagent
-  tool (Codex, Cursor, Gemini, Grok, a Claude child without `Task`)
+  tool (Codex, Cursor, Grok, Antigravity, a Claude child without `Task`)
   silently behaves as `inline`; no picker, no stop. §4c is always inline.
 - `reviewed_sha` - **optional** head a converged pre-push review already
   covered (`ticket-auto` / `impl-plan-auto`): seeds `LOCAL_REVIEW_SHA`

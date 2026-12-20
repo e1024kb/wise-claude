@@ -5,6 +5,7 @@ import codecs
 import copy
 import json
 import math
+import re
 import shutil
 import tempfile
 from collections.abc import Awaitable, Callable, Coroutine
@@ -220,3 +221,66 @@ class ProviderAdapter:
 
     def effort_map(self, effort: str) -> str | None:
         return self.effort(effort)
+
+
+SCHEMA_INSTRUCTION = "Respond with only a JSON object matching this JSON schema. No prose, no code fence, nothing before or after the object."
+FENCE_RE = re.compile(r"```(?:json|JSON)?\s*\n([\s\S]*?)\n\s*```")
+
+
+def compose_prompt(req: Json) -> str:
+    parts = [req["system"]] if "system" in req else []
+    parts.append(req["prompt"])
+    if "schema" in req:
+        parts.append(SCHEMA_INSTRUCTION + "\n" + dumps(req["schema"]))
+    return "\n\n".join(parts)
+
+
+def extract_json(text: str) -> Json:
+    try:
+        return dict(ok=True, json=loads(text.strip()))
+    except ValueError:
+        pass
+    fence = FENCE_RE.search(text)
+    if fence:
+        try:
+            return dict(
+                ok=True,
+                json=loads(fence[1].strip()),
+                warning="JSON extracted from a fenced code block",
+            )
+        except ValueError:
+            pass
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_string = False
+        index = start
+        end = -1
+        while index < len(text):
+            char = text[index]
+            if in_string:
+                if char == "\\":
+                    index += 1
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index + 1
+                    break
+            index += 1
+        if end == -1:
+            break
+        try:
+            return dict(
+                ok=True,
+                json=loads(text[start:end]),
+                warning="JSON extracted from surrounding prose",
+            )
+        except ValueError:
+            start = text.find("{", start + 1)
+    return dict(ok=False, error=f"final assistant text is not JSON: {clip(text) or '(empty)'}")

@@ -110,18 +110,30 @@ MODEL_CATALOG: dict[str, Any] = {
         {"id": "grok-4.6", "label": "Grok 4.6", "description": "xAI current model", "efforts": []},
         {"id": "grok-4.5", "label": "Grok 4.5", "description": "previous xAI model", "efforts": []},
     ],
-    "gemini": [
+    "antigravity": [
         {
-            "id": "gemini-3.8-flash",
-            "label": "Gemini 3.8 Flash",
-            "description": "latest Flash",
-            "efforts": [],
+            "id": "gemini-helium",
+            "label": "Gemini Helium",
+            "description": "default, in every plan",
+            "efforts": ["low", "medium", "high", "xhigh"],
         },
         {
-            "id": "gemini-3.5-flash-lite",
-            "label": "Gemini 3.5 Flash-Lite",
-            "description": "cheapest Gemini",
-            "efforts": [],
+            "id": "gemini-4-neon",
+            "label": "Gemini Neon",
+            "description": "Google flagship, paid plans",
+            "efforts": ["low", "medium", "high", "xhigh"],
+        },
+        {
+            "id": "gemini-4-carbon",
+            "label": "Gemini Carbon",
+            "description": "planner model, paid plans",
+            "efforts": ["low", "medium", "high"],
+        },
+        {
+            "id": "gemini-4-hydrogen",
+            "label": "Gemini Hydrogen",
+            "description": "fast executor, in every plan",
+            "efforts": ["low", "medium", "high", "xhigh"],
         },
     ],
 }
@@ -192,6 +204,32 @@ TYPED_ONLY_CATALOG: dict[str, Any] = {
             "efforts": ["low", "medium", "high"],
         },
     ],
+    "antigravity": [
+        {
+            "id": "claude-opus-5-5",
+            "label": "Claude Opus 5.5",
+            "description": "partner model, paid plans",
+            "efforts": ["low", "medium", "high"],
+        },
+        {
+            "id": "claude-sonnet-5-5",
+            "label": "Claude Sonnet 5.5",
+            "description": "partner model, paid plans",
+            "efforts": ["low", "medium", "high"],
+        },
+        {
+            "id": "gemini-pro-orchestrator-neon",
+            "label": "Orchestrator (Neon)",
+            "description": "planner and executor pair, fixed effort",
+            "efforts": [],
+        },
+        {
+            "id": "gemini-pro-orchestrator",
+            "label": "Orchestrator (Carbon)",
+            "description": "planner and executor pair, fixed effort",
+            "efforts": [],
+        },
+    ],
 }
 
 CLAUDE_ALIASES: dict[str, Any] = {
@@ -206,6 +244,9 @@ Discovered = dict[str, list[dict[str, Any]]]
 
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 CURSOR_LINE_RE = re.compile(r"^(?P<id>\S+)\s+-\s+(?P<label>.+?)\s*$")
+ANTIGRAVITY_LINE_RE = re.compile(r"^(?P<id>\S+)\t(?P<label>.+?)\s*$")
+EFFORT_SUFFIX_RE = re.compile(r"-(?P<effort>" + "|".join(EFFORTS) + r")$")
+EFFORT_LABEL_RE = re.compile(r"\s*\([^)]*\)$")
 GROK_LINE_RE = re.compile(r"^\s*[*-]\s+(?P<id>\S+)(?:\s+\((?P<note>[^)]*)\))?\s*$")
 
 
@@ -246,9 +287,28 @@ def parse_grok_models(harness: str, text: str) -> list[dict[str, Any]]:
     return rows
 
 
+def parse_antigravity_models(harness: str, text: str) -> list[dict[str, Any]]:
+    """Fold `agy models`, one line per model and effort, into one row per model."""
+    rows: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        match = ANTIGRAVITY_LINE_RE.match(line)
+        if match is None or not MODEL_ID_RE.match(match["id"]):
+            continue
+        suffix = EFFORT_SUFFIX_RE.search(match["id"])
+        base = match["id"][: suffix.start()] if suffix else match["id"]
+        label = EFFORT_LABEL_RE.sub("", match["label"]) if suffix else match["label"]
+        row = rows.setdefault(base, discovered_model(harness, base, label))
+        if suffix:
+            row["efforts"].append(suffix["effort"])
+    for row in rows.values():
+        row["efforts"] = [effort for effort in EFFORTS if effort in row["efforts"]]
+    return list(rows.values())
+
+
 MODEL_PARSERS: dict[str, Callable[[str, str], list[dict[str, Any]]]] = {
     "cursor": parse_cursor_models,
     "grok": parse_grok_models,
+    "antigravity": parse_antigravity_models,
 }
 
 
