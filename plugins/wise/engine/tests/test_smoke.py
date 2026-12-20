@@ -56,7 +56,7 @@ def test_python_cli_compiles_bundled_definitions_and_lists_models(tmp_path):
     assert all(row["ok"] for row in json.loads(compiled.stdout))
     models = invoke(tmp_path, "models", "codex", "--text")
     assert models.returncode == 0
-    assert "codex\tgpt-6-astra\t" in models.stdout
+    assert "codex\tgpt-6.3-astra\t" in models.stdout
 
 
 def test_python_cli_dispatch_uses_fake_provider_executable(tmp_path):

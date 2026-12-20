@@ -68,7 +68,7 @@ child. Nothing about the prompt is interpreted here; the child does the work.
 ## Invocation
 
 ```
-/wise-exec-on-harness --on codex --model gpt-6-astra --effort high --mode auto summarize the failing tests
+/wise-exec-on-harness --on codex --model gpt-6.3-astra --effort high --mode auto summarize the failing tests
 /wise-exec-on-harness --on grok --p explain the retry policy in src/net
 /wise-exec-on-harness explain the retry policy in src/net       # harness, model, effort, mode asked
 /wise-exec-on-harness --on ask --mode full --prompt refactor the parser and run the tests

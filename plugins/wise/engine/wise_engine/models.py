@@ -56,15 +56,21 @@ MODEL_CATALOG: dict[str, Any] = {
     ],
     "codex": [
         {
-            "id": "gpt-6-astra",
-            "label": "GPT-6 Astra",
+            "id": "gpt-6.3-astra",
+            "label": "GPT-6.3 Astra",
             "description": "OpenAI flagship",
             "efforts": ["low", "medium", "high"],
         },
         {
-            "id": "gpt-6.1-sol",
-            "label": "GPT-6.1 Sol",
+            "id": "gpt-6.2-sol",
+            "label": "GPT-6.2 Sol",
             "description": "workhorse for coding",
+            "efforts": ["low", "medium", "high"],
+        },
+        {
+            "id": "gpt-6.1-terra",
+            "label": "GPT-6.1 Terra",
+            "description": "fast and efficient",
             "efforts": ["low", "medium", "high"],
         },
         {
@@ -143,6 +149,24 @@ TYPED_ONLY_CATALOG: dict[str, Any] = {
         },
     ],
     "codex": [
+        {
+            "id": "gpt-6.2-astra",
+            "label": "GPT-6.2 Astra",
+            "description": "previous Astra, accepted when typed",
+            "efforts": ["low", "medium", "high"],
+        },
+        {
+            "id": "gpt-6-astra",
+            "label": "GPT-6 Astra",
+            "description": "previous Astra, accepted when typed",
+            "efforts": ["low", "medium", "high"],
+        },
+        {
+            "id": "gpt-6.1-sol",
+            "label": "GPT-6.1 Sol",
+            "description": "previous Sol, accepted when typed",
+            "efforts": ["low", "medium", "high"],
+        },
         {
             "id": "gpt-6-sol",
             "label": "GPT-6 Sol",

@@ -45,11 +45,20 @@ def test_alias_and_effort_boundaries():
     assert catalog_model("claude", "claude-fable-5-1")["id"] == "claude-fable-5-1"
     assert "claude-fable-5-1" not in [entry["id"] for entry in merged_catalog("claude")]
     assert [entry["id"] for entry in catalog_for("codex")] == [
-        "gpt-6-astra",
-        "gpt-6.1-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
         "gpt-6-luna",
     ]
-    for typed in ["gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"]:
+    for typed in [
+        "gpt-6.2-astra",
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6-sol",
+        "gpt-5.6-sol",
+        "gpt-5.6-luna",
+        "gpt-5.5",
+    ]:
         assert catalog_model("codex", typed)["id"] == typed
         assert typed not in [entry["id"] for entry in merged_catalog("codex")]
     assert default_effort({"efforts": ["medium", "xhigh"]}, "high") == "medium"

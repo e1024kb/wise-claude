@@ -55,7 +55,7 @@ def test_models_json_text_and_invalid_harness():
     assert all(not row["efforts"] for row in rows if row["harness"] == "grok")
     out.clear()
     assert asyncio.run(cmd_models(["codex"], {"text": True, "catalog-only": True}, io)) == 0
-    assert "codex\tgpt-6-astra\t" in "".join(out) and "\tcatalog\t" in "".join(out)
+    assert "codex\tgpt-6.3-astra\t" in "".join(out) and "\tcatalog\t" in "".join(out)
     out.clear()
     assert asyncio.run(cmd_models(["unknown"], {}, io)) == 2
     assert "unknown harness unknown" in "".join(err)

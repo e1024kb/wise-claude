@@ -786,12 +786,12 @@ The predefined catalog (2026-11-14), in picker order: claude
 `claude-haiku-4-5` (medium), `claude-fable-5`
 (low, medium, high); the first four are the rows a four-option host shows, the
 rest are named in the question text; codex
-`gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-luna` (low, medium, high);
+`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (low, medium, high);
 cursor `grok-4.7-high-fast`, `grok-4.7-high`, `cursor-grok-4.6-high-fast`,
 `cursor-grok-4.6-high` (no effort flag); grok
 `grok-4.6`, `grok-4.5`; gemini `gemini-3.8-flash`, `gemini-3.5-flash-lite` (no effort flag).
 
-`claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5` and codex `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.6-luna`, `gpt-5.5` (low,
+`claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5` and codex `gpt-6.2-astra`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.6-luna`, `gpt-5.5` (low,
 medium, high) are typed-only: no picker lists them, but a model answer or pin
 that names one is accepted.
 
