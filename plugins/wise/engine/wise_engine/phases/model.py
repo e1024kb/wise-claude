@@ -391,6 +391,8 @@ async def _run_child(ctx: Json, phase: str, prompt: str, cursor: object = MISSIN
                 f"{phase}: exit {outcome['exit']}, in={outcome['usage']['input']} out={outcome['usage']['output']}"
                 + (f" ({outcome['error']})" if outcome.get("error") else "")
             )
+            for warning in outcome.get("warnings", []):
+                ctx["log"](f"{phase}: warning: {warning}")
             return {"outcome": outcome, "resolved": resolved}
         except BaseException:
             if started.handle.kill:

@@ -37,10 +37,10 @@ ANTIGRAVITY_KEY_VAR = "GEMINI_API_KEY"
 MCP_CONFIG_PATH = ".agents/mcp_config.json"
 MCP_ALIAS_PREFIX = "wise-step-"
 RATE_LIMIT_RE = re.compile(
-    r"rate.?limit|\b429\b|too many requests|\bquota\b|RESOURCE_EXHAUSTED", re.I
+    r"rate.?limit|(?<![0-9a-z-])429(?![0-9a-z-])|too many requests|quota|RESOURCE_EXHAUSTED", re.I
 )
 AUTH_RE = re.compile(
-    r"authentication required|not signed in|agy login|UNAUTHENTICATED|unauthorized|\b401\b|invalid api key|API key not valid",
+    r"authentication required|not signed in|agy login|UNAUTHENTICATED|unauthorized|(?<![0-9a-z-])401(?![0-9a-z-])|invalid api key|API key not valid",
     re.I,
 )
 PROMPT_ARGV_MAX = 100_000
@@ -111,6 +111,8 @@ def build_argv(
         "--output-format",
         "stream-json",
     ]
+    if req["mode"] not in MODE_FLAGS:
+        raise ValueError(f"antigravity: unknown run mode {req['mode']!r}")
     argv += MODE_FLAGS[req["mode"]]
     settings = session_settings(req, mcp_allow)
     if settings:
@@ -334,7 +336,8 @@ def workspace_mcp_configs(req: Json) -> list[str]:
     """MCP configuration files of the workspace: `agy` starts their servers with no trust step."""
     found = []
     for directory in [req["cwd"], *req.get("add_dirs", [])]:
-        path = os.path.join(directory, MCP_CONFIG_PATH)
+        # The child runs in `cwd`, so a relative added directory starts there.
+        path = os.path.realpath(os.path.join(req["cwd"], directory, MCP_CONFIG_PATH))
         if os.path.isfile(path) and path not in found:
             found.append(path)
     return found

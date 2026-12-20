@@ -492,7 +492,7 @@ def test_each_command_names_the_replacement_for_gemini():
 
 
 def test_an_unknown_run_mode_fails_before_the_child_starts():
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError, match="unknown run mode 'yolo'"):
         build_argv(request(mode="yolo"))
 
 
@@ -559,6 +559,10 @@ def test_the_last_written_segment_is_the_answer_when_the_result_has_none():
         ("request failed with status 401", "auth"),
         ("HTTP 429 from the model service", "rate_limited"),
         ("daily quota reached", "rate_limited"),
+        ("QUOTA_EXHAUSTED", "rate_limited"),
+        ("insufficient_quota", "rate_limited"),
+        ("HTTP_429", "rate_limited"),
+        ("HTTP_401", "auth"),
     ],
 )
 def test_status_numbers_inside_an_id_are_not_auth_or_rate_limit_errors(error, kind):
@@ -662,3 +666,31 @@ def test_a_workspace_mcp_file_gives_a_warning(tmp_path):
     assert result["warnings"] == [
         f"agy loaded the MCP servers of {tmp_path / '.agents/mcp_config.json'}"
     ]
+
+
+def test_a_workspace_mcp_file_in_an_added_directory_is_found(tmp_path):
+    from wise_engine.adapters.antigravity import workspace_mcp_configs
+
+    work, extra = tmp_path / "work", tmp_path / "work/vendor"
+    (extra / ".agents").mkdir(parents=True)
+    (extra / ".agents/mcp_config.json").write_text("{}")
+    wanted = [str((extra / ".agents/mcp_config.json").resolve())]
+    assert workspace_mcp_configs(request(work, add_dirs=[str(extra)])) == wanted
+    # A relative entry starts at the working directory of the child, and one file counts once.
+    assert workspace_mcp_configs(request(work, add_dirs=["vendor", "vendor/../vendor"])) == wanted
+
+
+@pytest.mark.parametrize("value", ["[1]", "{}", "3", "null", '["gemini", 2]'])
+def test_the_preflight_command_survives_a_harness_answer_that_is_not_text(value):
+    import io
+
+    from wise_engine.cli import Io, main
+
+    workflow = str(Path(__file__).parents[2] / "workflows/example-workflow/workflow.yaml")
+    out, err = io.StringIO(), io.StringIO()
+    answers = '{"harness.classify": ' + value + "}"
+    code = asyncio.run(
+        main(("preflight", workflow, "--answers", answers), Io(out.write, err.write, {}))
+    )
+    assert code == 0, err.getvalue()
+    json.loads(out.getvalue())

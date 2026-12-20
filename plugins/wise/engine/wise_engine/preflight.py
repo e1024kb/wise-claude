@@ -206,7 +206,10 @@ def describe_tuning(value: Json) -> str:
 
 
 def _answer_string(value: Any) -> str | None:
-    return ", ".join(value) if isinstance(value, list) else value
+    if isinstance(value, list):
+        # A list with a value that is not text is no answer.
+        return ", ".join(value) if all(isinstance(item, str) for item in value) else None
+    return value
 
 
 def _answer_list(value: Any) -> list[str] | None:
