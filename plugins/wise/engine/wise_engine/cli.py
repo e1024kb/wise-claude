@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .constants import HARNESSES
+from .constants import HARNESSES, retired_harness_hint
 from .defs import default_roots, list_defs, load_and_validate, locate_def
 from .version import runtime_version, source_build_id
 
@@ -263,6 +263,11 @@ async def cmd_preflight(parsed: Json, io: Io) -> int:
         else:
             context = decoded
     from .branches import branch_choices
+    from .preflight import retired_harness_answers
+
+    for key, name in retired_harness_answers(answers if isinstance(answers, dict) else {}).items():
+        io.err(f"preflight: answer {key} names a removed harness{retired_harness_hint(name)}\n")
+        return 64
 
     cwd = flag_string(parsed["flags"], "cwd") or os.getcwd()
     ctx: Json = {
@@ -308,7 +313,10 @@ async def cmd_auth(parsed: Json, io: Io) -> int:
     rows = []
     for harness in parsed["positional"] or HARNESSES:
         if harness not in HARNESSES:
-            io.err(f"auth: unknown harness {harness} (one of {', '.join(HARNESSES)})\n")
+            io.err(
+                f"auth: unknown harness {harness} (one of {', '.join(HARNESSES)})"
+                f"{retired_harness_hint(harness)}\n"
+            )
             return 2
         adapter = adapter_lookup(harness)
         installed = on_path(adapter.bin if adapter is not None else harness, io.env)

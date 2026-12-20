@@ -53,7 +53,7 @@ def installation(tmp_path):
     )
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name in ("gh", "node", "bun", "claude", "codex", "cursor-agent", "gemini", "grok"):
+    for name in ("gh", "node", "bun", "claude", "codex", "cursor-agent", "grok", "agy"):
         path = bindir / name
         path.write_text("#!/bin/sh\necho optional-tool-must-not-run >&2\nexit 99\n")
         path.chmod(0o755)

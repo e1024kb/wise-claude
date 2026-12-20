@@ -23,7 +23,7 @@ from ._common import (
     rec,
     string,
 )
-from .gemini import compose_prompt, extract_json
+from ._common import compose_prompt, extract_json
 
 CURSOR_BIN = "cursor-agent"
 CURSOR_KEY_VAR = "CURSOR_API_KEY"

@@ -69,7 +69,7 @@ exposes:
   inheriting the current model (an interactive Claude session that
   chooses to pin Opus on them still follows the low-profile rule:
   `low` never dispatches Opus 5.5, use `claude-opus-4-8`).
-- **Inline** otherwise (Codex, Cursor, Gemini and Grok children, or a
+- **Inline** otherwise (Codex, Cursor, Grok and Antigravity children, or a
   Claude child without `Task`): run the three lenses **sequentially in
   the current context**, one lens at a time, each producing its own
   findings list before the next starts, then curate. Do not ask which

@@ -49,7 +49,7 @@ def test_collect_needs_step_order_unique_pairs_and_unit_phases():
             {"id": "c", "type": "agent", "harness": "claude"},
             {"id": "d", "type": "bash"},
             {"id": "u", "type": "units", "harness": "grok"},
-            {"id": "v", "type": "units", "harness": "gemini"},
+            {"id": "v", "type": "units", "harness": "antigravity"},
             {"id": "w", "type": "units"},
         ]
     }
@@ -66,7 +66,7 @@ def test_collect_needs_step_order_unique_pairs_and_unit_phases():
         {"harness": "claude", "auth": "api-key"},
         {"harness": "claude", "auth": "subscription"},
         {"harness": "cursor", "auth": "subscription"},
-        {"harness": "gemini", "auth": "subscription"},
+        {"harness": "antigravity", "auth": "subscription"},
     ]
 
 
@@ -97,7 +97,7 @@ def test_installed_harnesses_respects_unlocked_defaults_and_binary_presence(tmp_
     assert installed_harnesses(definition, installed.get, {"PATH": str(tmp_path)}) == [
         "codex",
         "grok",
-        "gemini",
+        "antigravity",
     ]
     assert not any(a.calls for a in installed.values())
     assert installed_harnesses({}, installed.get) == []
@@ -106,7 +106,7 @@ def test_installed_harnesses_respects_unlocked_defaults_and_binary_presence(tmp_
         "claude",
         "codex",
         "grok",
-        "gemini",
+        "antigravity",
     ]
 
 

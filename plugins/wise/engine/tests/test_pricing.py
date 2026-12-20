@@ -79,7 +79,7 @@ def test_price_table():
     )
     for harness, model in [
         ("claude", "inherit"),
-        ("gemini", "gemini-2.5-pro"),
+        ("antigravity", "gemini-helium"),
         ("codex", "gpt-4o"),
     ]:
         assert price_for(harness, model) is None

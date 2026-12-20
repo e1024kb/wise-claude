@@ -182,7 +182,7 @@ bash "${WISE_PLUGIN_ROOT}/engine/engine.sh" auth
 ```
 
 Report each harness's `INSTALLED`, `LOGIN`, and `LOGIN_CMD` fields. All five
-providers are optional: `claude`, `codex`, `cursor-agent`, `gemini`, and `grok`.
+providers are optional: `claude`, `codex`, `cursor-agent`, `grok`, and `agy`.
 An unsuccessful aggregate auth exit is diagnostic and does not invalidate the
 managed runtime. A workflow probes only the providers its enabled steps require.
 Explain the selected provider's identity before discussing its login or billing.

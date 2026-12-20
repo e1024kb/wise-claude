@@ -262,9 +262,7 @@ def test_harness_family_and_member_truthiness():
     for harness in HARNESSES:
         assert resolve("opus", harness=harness)["harness"] == harness
         for effort in EFFORTS:
-            assert effort_for(harness, effort) == (
-                None if harness in ("cursor", "gemini") else effort
-            )
+            assert effort_for(harness, effort) == (None if harness == "cursor" else effort)
     for pin, family in [
         ("", "inherit"),
         ("inherit", "inherit"),

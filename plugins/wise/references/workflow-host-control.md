@@ -484,7 +484,7 @@ layout apply, and the host's affordances pick one of two:
   `Other` field): the visible rows are the first `cap` entries exactly, in
   source order. The question text names every option that is not a visible
   row, by value, so the user can see the full set and type or paste one:
-  `Also available (type it in Other): gemini.` For a list far beyond
+  `Also available (type it in Other): antigravity.` For a list far beyond
   the cap, such as a harness-reported model catalog, still name every value;
   a long question text is acceptable, a hidden option is not.
 - Option-only host (T3 Code among them): `cap - 1` entries plus `More…` as
@@ -500,7 +500,7 @@ A model question is the exception: pass a typed model id that is not in the
 list to the engine unchanged. The engine accepts typed-only ids, such as
 `claude-fable-5-1`, and rejects the others.
 
-Harness pickers order their options claude, codex, cursor, grok, gemini, with
+Harness pickers order their options claude, codex, cursor, grok, antigravity, with
 a group's default harness first when the engine puts it there; the engine and
 the `auth` inventory already emit that order, keep it. Permission pickers
 order theirs Bypass permissions, Auto, Approval required, and the engine asks

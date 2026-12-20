@@ -41,7 +41,7 @@ session actually exposes it; do not probe by trial dispatch more than once.
    plugin, which wise does not declare as a dependency (CONTRIBUTING §2.3);
    a session without it is a normal environment.
 2. **Inline on the current model (every other case).** Codex, Cursor,
-   Gemini and Grok children, Claude sessions or children without the
+   Grok and Antigravity children, Claude sessions or children without the
    agent, and any context whose delegation tool rejects the agent type:
    read `simplify-instructions.md` and apply it yourself in the current
    context, on the current model. Do not open the model-fallback picker,

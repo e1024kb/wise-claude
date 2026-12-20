@@ -19,7 +19,7 @@ from ..adapter_types import AgentHandle, EventCallback, Json
 from ..permissions import decide_permission
 from ..spawn import SpawnOptions, spawn_clean
 from ._common import arm_task, dumps, loads, rec, string
-from .gemini import compose_prompt
+from ._common import compose_prompt
 
 # One ACP JSON-RPC frame is one stdout line; large tool results exceed the
 # 64 KiB asyncio default, so accept frames up to this bound before failing.

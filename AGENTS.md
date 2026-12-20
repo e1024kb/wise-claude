@@ -10,7 +10,7 @@ Keep harness-specific instructions in that harness's configuration file.
   index at `.claude-plugin/marketplace.json` points to it. There is no build
   or generation step.
 - The workflow engine is Python 3.11+ and executes YAML v2 workflows. Its
-  provider adapters support Claude, Codex, Cursor, Gemini and Grok. The main
+  provider adapters support Claude, Codex, Cursor, Grok and Antigravity. The main
   conversation's client and the provider running a child are separate choices.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant
   [workflow documentation](docs/wise/) before changing the plugin. Consult

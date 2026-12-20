@@ -2,7 +2,7 @@
 name: wise-exec-on-harness
 description: >-
   Execute one free-form prompt as a headless child on any supported
-  harness (`claude`, `codex`, `cursor`, `gemini`, `grok`) at a model,
+  harness (`claude`, `codex`, `cursor`, `grok`, `antigravity`) at a model,
   effort and permission mode you choose. The first action is always a
   host inventory: which supported harnesses are installed and logged
   in. A `--on` value is validated against it; without `--on` the ready
@@ -15,7 +15,7 @@ description: >-
   accounting behave exactly like a workflow child. Invoked as
   `/wise-exec-on-harness` (bare alias) or `/wise:wise-exec-on-harness`
   (canonical). Use when the user says "run this on codex", "ask grok to
-  …", "execute this prompt on another harness", "exec on gemini", or
+  …", "execute this prompt on another harness", "exec on antigravity", or
   types `/wise-exec-on-harness`.
 argument-hint: "[--on <harness>|ask] [--model <id>|ask] [--effort <e>|ask] [--mode ask|auto|full] [--p|--prompt] [<prompt>]"
 allowed-tools: Read, Write, ToolSearch, AskUserQuestion, Bash(bash:*), Bash(git:*), Bash(mktemp:*), Bash(cat:*)
@@ -83,7 +83,7 @@ Tokenize on whitespace. Read leading option pairs left to right:
 
 | option | values | omitted / `ask` |
 |---|---|---|
-| `--on <harness>` | `claude`, `codex`, `cursor`, `gemini`, `grok` | picker (§3) |
+| `--on <harness>` | `claude`, `codex`, `cursor`, `grok`, `antigravity` | picker (§3) |
 | `--model <id>` | a catalog id of the chosen harness (Claude aliases accepted) | picker (§4) |
 | `--effort <e>` | `low`, `medium`, `high`, `xhigh`, `max` | picker (§4) |
 | `--mode <m>` | `ask` → `approval-required`, `auto` → `auto`, `full` → `full-access` | picker (§5) |
@@ -109,7 +109,8 @@ usage line, nothing else, and stop:
 | condition | message |
 |---|---|
 | an option name (`--on`, `--model`, `--effort`, `--mode`, `--p`, `--prompt`) appears inside a prompt that was NOT introduced by `--p` / `--prompt` | `Rejected: options must precede the prompt; put free text last or after --p.` |
-| `--on` value outside the five supported harnesses (and not `ask`) | `Unknown --on value: <value>` |
+| `--on gemini` | `Unknown --on value: gemini (gemini was removed: use antigravity)` |
+| any other `--on` value outside the five supported harnesses (and not `ask`) | `Unknown --on value: <value>` |
 | `--effort` outside the five words (and not `ask`) | `Unknown --effort value: <value>` |
 | `--mode` outside `ask\|auto\|full` | `Unknown --mode value: <value>` |
 | any other `--option` before the prompt | `Unknown option: <token>` |
@@ -169,12 +170,12 @@ question:
 - question: `Which harness should run this prompt?`
 - header: `Harness`
 - options: every *ready* harness from §2 in the inventory's order (claude,
-  codex, cursor, grok, gemini), each labelled with the harness name and
+  codex, cursor, grok, antigravity), each labelled with the harness name and
   described by the first catalog entry's label (its default model). Show as
   many as the host allows; when the ready list exceeds the host's option cap
   (four on Claude Code's `AskUserQuestion`), the first `cap` harnesses are
   rows and every remaining one is named in the question text so it can be
-  typed into `Other` (`Also available (type it in Other): gemini.`), per the
+  typed into `Other` (`Also available (type it in Other): antigravity.`), per the
   [long option list rule](../../references/workflow-host-control.md#long-option-lists).
   Harnesses that are installed but logged out, or not installed, are listed
   in the question text with their state and `login_cmd`, not as options.
@@ -221,7 +222,7 @@ Cancellation at either question stops the skill with
 Single-choice picker `Permission mode for the child?`, header `Mode`:
 
 1. `auto (Recommended)` — "Edits inside the working tree without asking;
-   destructive or out-of-tree actions are refused." → `auto`
+   the harness decides which other actions it refuses or stops for." → `auto`
 2. `ask` — "Every tool call that needs approval is relayed to you here as a
    gate." → `approval-required`
 3. `full` — "No permission gates. Use for trusted, self-contained tasks." →

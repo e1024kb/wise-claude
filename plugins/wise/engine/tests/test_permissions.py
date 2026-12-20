@@ -263,7 +263,7 @@ def test_permission_floors_and_legacy_state() -> None:
     )
     assert provider_permission({"permissions": "full"}, "claude") == "full-access"
     assert provider_permission({"permissions": "allowlist"}, "codex") == "approval-required"
-    assert provider_permission({}, "gemini") == "auto"
+    assert provider_permission({}, "antigravity") == "auto"
     assert (
         provider_permission(
             {"provider_permissions": {"cursor": "auto"}, "permissions": "full"}, "cursor"
