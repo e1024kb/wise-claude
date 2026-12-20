@@ -198,9 +198,12 @@ def _looks_like_result(value: Any) -> bool:
 class StreamParser(Parser):
     harness = "grok"
 
-    def __init__(self, *, expect_json: bool = False, **opts: Any) -> None:
+    def __init__(
+        self, *, expect_json: bool = False, schema: Json | None = None, **opts: Any
+    ) -> None:
         super().__init__(**opts)
         self.expect_json = expect_json
+        self.schema = schema
         self.snap = dict(lines=0, result=False)
         self.buffer = ""
         self.last_line_result: Json | None = None
@@ -295,7 +298,10 @@ class StreamParser(Parser):
             res["json"] = result["structuredOutput"]
         elif self.expect_json and res["exit"] == "ok":
             extracted = extract_json(res["text"])
-            if extracted["ok"]:
+            problem = schema_problem(extracted["json"], self.schema) if extracted["ok"] else None
+            if problem:
+                res.update(exit="error", error=f"the answer does not match the schema: {problem}")
+            elif extracted["ok"]:
                 res["json"] = extracted["json"]
                 if extracted.get("warning"):
                     res["warnings"] = [extracted["warning"]]
@@ -353,7 +359,11 @@ async def start_grok(
         cleanup()
         raise
     proc.stdin.end()
-    parser = StreamParser(pool=req["auth"], expect_json=prompt_schema)
+    parser = StreamParser(
+        pool=req["auth"],
+        expect_json=prompt_schema,
+        schema=req.get("schema") if prompt_schema else None,
+    )
 
     async def finish() -> Json:
         res = await finish_process(proc, parser, on_event, cleanup)
@@ -378,6 +388,23 @@ def auth_file_path(env: Mapping[str, str | None] | None = None, home: str | None
         base = home if home is not None else env.get("HOME")
         root = str(Path(base if base is not None else Path.home()) / ".grok")
     return str(Path(root) / "auth.json")
+
+
+def schema_problem(value: Any, schema: Json | None) -> str | None:
+    """The first schema violation of a prompt-mode answer, or None."""
+    if not isinstance(schema, dict):
+        return None
+    from jsonschema import Draft7Validator  # type: ignore[import-untyped]
+    from jsonschema.exceptions import SchemaError  # type: ignore[import-untyped]
+
+    try:
+        error = next(iter(Draft7Validator(schema).iter_errors(value)), None)
+    except SchemaError:
+        return None
+    if error is None:
+        return None
+    where = "/".join(str(part) for part in error.absolute_path)
+    return f"{where}: {error.message}" if where else str(error.message)
 
 
 def stored_logins(env: Mapping[str, str | None] | None = None, home: str | None = None) -> Json:

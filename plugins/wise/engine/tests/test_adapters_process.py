@@ -155,6 +155,20 @@ def test_grok_cursor_login_puts_the_schema_in_the_prompt(tmp_path):
             name="fake-prose",
         )
         (home / ".grok/auth.json").write_text(json.dumps({"cursor": {}}))
+        # valid JSON of the wrong shape is an error, not a result
+        wrong = fake_binary(
+            tmp_path,
+            "import json\n"
+            "print(json.dumps(dict(type='text', data=json.dumps(dict(argv='not a list')))))\n"
+            "print(json.dumps(dict(type='end', stopReason='end_turn', sessionId='s')))\n",
+            name="fake-wrong",
+        )
+        strict = {"type": "object", "properties": {"argv": {"type": "array"}}}
+        handle = await start(
+            request(tmp_path, schema=strict), lambda event: None, bin=wrong, parent_env=env
+        )
+        result = await asyncio.wait_for(handle.done, 5)
+        assert result["exit"] == "error" and "does not match the schema: argv" in result["error"]
         handle = await start(
             request(tmp_path, schema=SCHEMA), lambda event: None, bin=prose, parent_env=env
         )

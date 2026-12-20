@@ -317,7 +317,7 @@ def test_launcher_exports_selected_host_and_replaces_stale_root_override(tmp_pat
                     "wise-engine": {
                         "env": {
                             "WISE_PLUGIN_ROOT": "/retired/cache",
-                            "WISE_HOST": "claude",
+                            "WISE_HOST": "codex",
                             "KEEP": "yes",
                         }
                     }
@@ -341,7 +341,7 @@ def test_launcher_exports_selected_host_and_replaces_stale_root_override(tmp_pat
     ]
     direct = subprocess.run(
         [entry["command"], "--wise-host", "claude", "mcp"],
-        env={"PATH": os.environ["PATH"], "HOME": str(home), "WISE_HOST": "claude"},
+        env={"PATH": os.environ["PATH"], "HOME": str(home), "WISE_HOST": "codex"},
         capture_output=True,
         text=True,
     )
