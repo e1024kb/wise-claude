@@ -50,7 +50,7 @@ def test_models_json_text_and_invalid_harness():
     assert asyncio.run(cmd_models([], {"catalog-only": True}, io)) == 0
     rows = json.loads("".join(out))
     assert any(row["harness"] == "claude" and row["id"] == "claude-fable-5-2" for row in rows)
-    assert any(row["harness"] == "claude" and row["id"] == "claude-fable-5" for row in rows)
+    assert any(row["harness"] == "claude" and row["id"] == "claude-opus-5-6" for row in rows)
     assert all(row["source"] == "catalog" for row in rows)
     assert all(
         row["efforts"] == ["low", "medium", "high", "xhigh"]

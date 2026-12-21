@@ -38,7 +38,12 @@ def test_alias_and_effort_boundaries():
     assert catalog_model("codex", "opus") is None
     assert catalog_model("claude", "claude-opus-5")["label"] == "Opus 5"
     assert "claude-opus-5" not in [entry["id"] for entry in merged_catalog("claude")]
-    assert catalog_model("claude", " Sonnet ")["id"] == "claude-sonnet-5-5"
+    assert catalog_model("claude", " Sonnet ")["id"] == "claude-sonnet-5-6"
+    assert catalog_model("claude", "claude-opus-5-6")["label"] == "Opus 5.6"
+    for removed in ("claude-opus-4-8", "claude-haiku-4-5", "claude-fable-5"):
+        assert catalog_model("claude", removed) is None
+    assert catalog_model("claude", "claude-sonnet-5-5")["label"] == "Sonnet 5.5"
+    assert "claude-sonnet-5-5" not in [entry["id"] for entry in merged_catalog("claude")]
     assert catalog_model("claude", "claude-sonnet-5")["label"] == "Sonnet 5"
     assert "claude-sonnet-5" not in [entry["id"] for entry in merged_catalog("claude")]
     assert catalog_model("claude", " Haiku ")["id"] == "claude-haiku-5-5"
@@ -79,11 +84,9 @@ def test_alias_and_effort_boundaries():
     assert [entry["id"] for entry in catalog_for("claude")] == [
         "claude-fable-5-2",
         "claude-opus-5-5",
-        "claude-opus-4-8",
-        "claude-sonnet-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-haiku-5-5",
-        "claude-haiku-4-5",
-        "claude-fable-5",
     ]
 
 
@@ -167,3 +170,16 @@ def test_discover_models_skips_missing_adapters_and_failures():
         discover_models(["grok", "grok", "antigravity", "codex", "claude"], adapters.get)
     )
     assert result == {"grok": adapters["grok"].rows}
+
+
+def test_claude_argv_expands_wise_aliases():
+    from wise_engine.adapters.claude import build_argv
+
+    def model_flag(model):
+        argv = build_argv({"mode": "auto", "model": model})
+        return argv[argv.index("--model") + 1] if "--model" in argv else None
+
+    assert model_flag("opus") == "claude-opus-5-5"
+    assert model_flag(" Sonnet ") == "claude-sonnet-5-6"
+    assert model_flag("claude-opus-5-6") == "claude-opus-5-6"
+    assert model_flag("inherit") is None

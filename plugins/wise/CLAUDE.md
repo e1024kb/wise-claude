@@ -502,8 +502,7 @@ one-liners below are the rule, not the argument for it.
   role through its own `Task` / `Agent` tool when the prompt says so.
   There is no `agent:` / `agents:` field, no teams, no conductor-side
   synthesis. Model resolution (retired-id swap, capability clamp,
-  policy ceiling; the low-profile Opus rule stays dormant because
-  workflows run at `medium`) is `engine/wise_engine/resolve.py`; the model
+  policy ceiling) is `engine/wise_engine/resolve.py`; the model
   catalog pre-flight offers is `engine/wise_engine/models.py` (the predefined
   rows always come first; models an installed harness reports through its
   listing command are appended in the order the harness listed them, never

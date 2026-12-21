@@ -12,15 +12,12 @@ from .yaml_compat import js_string, parse_yaml
 
 EFFORT_ORDER = EFFORTS
 MODEL_EFFORT_SUPPORT = {family: set(EFFORTS) for family in ("opus", "fable", "sonnet", "haiku")}
-# Haiku 4.x predates effort control; Haiku 5.5 and later take every level.
-LEGACY_NO_EFFORT_PREFIXES = ("claude-haiku-4",)
 MODEL_EFFORT_CEILING = {
     "opus": "high",
     "claude-opus-5": "high",
     "claude-opus-5-5": "high",
-    "claude-opus-4-8": "xhigh",
+    "claude-opus-5-6": "high",
 }
-LOW_PROFILE_OPUS_MODEL = "claude-opus-4-8"
 MODEL_TIER_NEXT = {"fable": "opus", "opus": "sonnet", "sonnet": "haiku", "haiku": "sonnet"}
 RETIRED_MODELS = {
     "claude-3-opus-20240229": ("opus", "retired"),
@@ -113,17 +110,6 @@ def cap_effort(model: str, effort: str, env: Mapping[str, str] | None = None) ->
     return ceiling, True
 
 
-def low_profile_model(model: str, family: str) -> str:
-    value = model.strip().lower()
-    if (
-        family != "opus"
-        or value == LOW_PROFILE_OPUS_MODEL
-        or is_snapshot_of(value, LOW_PROFILE_OPUS_MODEL)
-    ):
-        return ""
-    return LOW_PROFILE_OPUS_MODEL
-
-
 def resolve_model_dict(
     pinned: str, effort: str = "", profile: str = "", opts: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -137,15 +123,7 @@ def resolve_model_dict(
         reasons.append(f"{pin} is {state}; using {model}")
         fell_back = True
     family = model_family(model)
-    if profile.strip().lower() == "low":
-        low = low_profile_model(model, family)
-        if low:
-            reasons.append(f"low profile: {model}→{low} (Opus 5.5 is never used at low)")
-            model = low
-    support = options.get("effort_support")
-    if model.strip().lower().startswith(LEGACY_NO_EFFORT_PREFIXES):
-        support = {**(MODEL_EFFORT_SUPPORT if support is None else support), family: set()}
-    eff_out, changed = downmap_effort(family, eff, support)
+    eff_out, changed = downmap_effort(family, eff, options.get("effort_support"))
     if changed:
         reasons.append(
             f"{model} has no effort control; effort '{eff}' dropped"

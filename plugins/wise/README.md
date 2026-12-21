@@ -231,10 +231,10 @@ or a separate worktree. Every `agent` step and every `units` phase binds to a **
 questionary offers; **budget profiles** (`low` / `medium` / `max`, the
 `/wise-profile` vocabulary) override groups and set the caps the
 pipelines read. Models resolve through a retired-id table, a capability
-clamp and a policy ceiling (Opus 5.5 tops out at `high`; override with
-`WISE_EFFORT_CEILING`); under `low` every Opus-family pin resolves to
-`claude-opus-4-8`. Older Claude Code builds may reject the Opus 5.5 id,
-so pin `claude-opus-4-8` there. Children run under the vendor's
+clamp and a policy ceiling (Opus 5.5 and Opus 5.6 top out at `high`; override with
+`WISE_EFFORT_CEILING`). The claude adapter expands the `opus`, `sonnet`,
+`haiku` and `fable` aliases to the catalog ids before it starts a child.
+Children run under the vendor's
 subscription login unless a step says `auth: api-key`.
 
 **Full reference** - the v2 schema, step-type semantics, the `when`

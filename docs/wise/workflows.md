@@ -602,21 +602,17 @@ the `grok` host. `setup-host --host cursor` fails with a message that names `gro
 
 1. Retired id swap: a known retired full id (`claude-opus-4-1-20250805`
    and the like) becomes its alias, with `reason`.
-2. Low-profile Opus rule: dormant for workflows. The run profile is
-   fixed to `medium`, so the rule that sends every Opus-family pin to
-   `claude-opus-4-8` under `low` never fires; `resolve.py` keeps it for
-   callers that pass `low`.
-3. Capability clamp (`MODEL_EFFORT_SUPPORT`): `opus`, `fable`, `sonnet`
-   take every effort, `haiku` included (Haiku 5.5); Haiku 4.x
-   (`claude-haiku-4-*`) has none, the effort is dropped.
-4. Policy ceiling (`MODEL_EFFORT_CEILING`): `opus` and `claude-opus-5-5`
-   (dated snapshots `-YYYYMMDD` included) cap at `high`;
-   `claude-opus-4-8` caps at `xhigh`; anything else has no ceiling.
+2. Capability clamp (`MODEL_EFFORT_SUPPORT`): `opus`, `fable`, `sonnet`
+   and `haiku` take every effort.
+3. Policy ceiling (`MODEL_EFFORT_CEILING`): `opus`, `claude-opus-5-5` and
+   `claude-opus-5-6` (dated snapshots `-YYYYMMDD` included) cap at `high`;
+   anything else has no ceiling.
    Override with `WISE_EFFORT_CEILING="opus=xhigh,claude-opus-5-5=medium"`,
    `"<model>=off"`, or bare `off`. Unparseable pairs are ignored.
 
 `model: inherit` (or no pin) omits `--model`, the child uses its own
-default. An empty effort omits the flag.
+default. The claude adapter expands a bare alias (`opus`, `sonnet`, `haiku`,
+`fable`) to its catalog id, so the Claude CLI never picks the version. An empty effort omits the flag.
 
 ### Effort per harness
 
@@ -797,21 +793,19 @@ questions on every run. Option lists never move: the default option carries
 the ` (default)` marker in its label and stays in its fixed slot.
 
 `claude-opus-5-5` (the `opus` alias, and the catalog default for claude)
-needs a Claude Code build that recognises the id. Older builds may reject
-it; pin `claude-opus-4-8` on such a host.
+needs a Claude Code build that recognises the id.
 
-The predefined catalog (2026-11-14), in picker order: claude
-`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-4-8` (low, medium, high),
-`claude-sonnet-5-5` (low, medium), `claude-haiku-5-5` (low, medium, high),
-`claude-haiku-4-5` (medium), `claude-fable-5`
-(low, medium, high); the first four are the rows a four-option host shows, the
+The predefined catalog (2026-12-21), in picker order: claude
+`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-6` (low, medium, high),
+`claude-sonnet-5-6` (low, medium), `claude-haiku-5-5` (low, medium, high);
+the first four are the rows a four-option host shows, the
 rest are named in the question text; codex
 `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` (low, medium, high);
 grok `grok-4.7`, `grok-4.6`, `composer-2.5`, `grok-4.5` (low, medium, high, xhigh);
 antigravity `gemini-helium`, `gemini-4-neon`,
 `gemini-4-hydrogen` (low, medium, high, xhigh), `gemini-4-carbon` (low, medium, high).
 
-`claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, antigravity `claude-opus-5-5`, `claude-sonnet-5-5` (low,
+`claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, antigravity `claude-opus-5-5`, `claude-sonnet-5-5` (low,
 medium, high), `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` (no effort) and codex `gpt-6.2-astra`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.6-luna`, `gpt-5.5` (low,
 medium, high) are typed-only: no picker lists them, but a model answer or pin
 that names one is accepted.

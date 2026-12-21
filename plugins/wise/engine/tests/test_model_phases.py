@@ -194,10 +194,7 @@ def test_templates_resolution_and_context_pointer(tmp_path):
     }
     resolved = resolve_unit_phases(step, tuning, "low", {})
     assert resolved["plan"]["harness"] == "codex" and resolved["fix"] == resolved["implement"]
-    assert (
-        resolved["review"]["model"] == "claude-opus-4-8"
-        and resolved["review"]["effort"] == "medium"
-    )
+    assert resolved["review"]["model"] == "opus" and resolved["review"]["effort"] == "medium"
     assert resolved["watch"]["model"] == "haiku"
     assert all(
         value["model"] == "haiku"

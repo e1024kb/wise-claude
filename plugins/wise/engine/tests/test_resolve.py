@@ -2,7 +2,6 @@ import pytest
 
 from wise_engine.constants import EFFORTS, HARNESSES
 from wise_engine.resolve import (
-    LOW_PROFILE_OPUS_MODEL,
     MODEL_EFFORT_SUPPORT,
     RETIRED_MODELS,
     ResolveError,
@@ -38,12 +37,12 @@ def resolve(model, effort="", profile="", **opts):
         ("opus", "low", "low"),
         ("claude-opus-5-5", "xhigh", "high"),
         ("claude-opus-5-5-20260901", "xhigh", "high"),
+        ("claude-opus-5-6", "xhigh", "high"),
+        ("claude-opus-5-6-20261201", "max", "high"),
         ("claude-opus-5-50-20270101", "xhigh", "xhigh"),
         ("claude-opus-5-5-1", "xhigh", "xhigh"),
         ("claude-opus-5-5-1-20270101", "xhigh", "xhigh"),
         ("claude-opus-5-5-2026090", "xhigh", "xhigh"),
-        ("claude-opus-4-8", "xhigh", "xhigh"),
-        ("claude-opus-4-8", "max", "xhigh"),
         ("claude-opus-4-7", "xhigh", "xhigh"),
         ("sonnet", "xhigh", "xhigh"),
         ("fable", "max", "max"),
@@ -52,8 +51,6 @@ def resolve(model, effort="", profile="", **opts):
         ("opus", "", ""),
         ("haiku", "xhigh", "xhigh"),
         ("claude-haiku-5-5", "high", "high"),
-        ("claude-haiku-4-5", "xhigh", ""),
-        ("claude-haiku-4-5-20251001", "medium", ""),
     ],
 )
 def test_ceiling_table(model, effort, expected):
@@ -66,7 +63,6 @@ def test_clamp_reasons_and_snapshot_rules():
         assert not is_snapshot_of(value, "claude-opus-5-5")
     assert "reason" not in resolve("opus", "high")
     assert "policy ceiling" in resolve("opus", "xhigh")["reason"]
-    assert "no effort control" in resolve("claude-haiku-4-5", "xhigh")["reason"]
     cap = resolve(
         "sonnet",
         "xhigh",
@@ -117,21 +113,19 @@ def test_env_table_fresh_and_longest_snapshot():
         "opus",
         "claude-opus-5-5",
         "claude-opus-5-5-20260901",
+        "claude-opus-5-6",
         "claude-opus-4-7",
         "claude-opus-4-20250514",
     ],
 )
-def test_low_profile_swaps_opus(pin):
+def test_low_profile_keeps_opus_pins(pin):
     result = resolve(pin, "high", "LOW")
-    assert result["model"] == LOW_PROFILE_OPUS_MODEL == "claude-opus-4-8"
+    assert result["model"] == resolve(pin, "high", "medium")["model"]
     assert result["effort"] == "high" and result["next_fallback"] == "sonnet"
-    assert "low profile:" in result["reason"]
+    assert "low profile:" not in result.get("reason", "")
 
 
-@pytest.mark.parametrize(
-    "pin",
-    ["claude-opus-4-8", "claude-opus-4-8-20260401", "sonnet", "fable", "gpt-5", "inherit", ""],
-)
+@pytest.mark.parametrize("pin", ["sonnet", "fable", "gpt-5", "inherit", ""])
 def test_low_profile_leaves_other_pins(pin):
     result = resolve(pin, "high", "low")
     assert result["model"] == (pin or "inherit")
@@ -139,18 +133,16 @@ def test_low_profile_leaves_other_pins(pin):
 
 
 def test_profile_resolution_and_retired_substitution():
-    for profile in ("medium", "max", ""):
+    for profile in ("low", "medium", "max", ""):
         result = resolve("opus", "max", profile)
         assert result["model"] == "opus" and result["effort"] == "high"
-    assert resolve("opus", "xhigh", "low")["effort"] == "xhigh"
-    assert resolve("opus", "max", "low")["effort"] == "xhigh"
     for pin, (replacement, state) in RETIRED_MODELS.items():
         result = resolve(pin, "max")
         assert result["model"] == replacement and result["fell_back"]
         assert state in result["reason"]
     combined = resolve("claude-opus-4-20250514", "high", "low")
-    assert "deprecated" in combined["reason"] and "low profile:" in combined["reason"]
-    assert cmd_resolve_model("opus", "xhigh", "low", {"env": {}})["model"] == LOW_PROFILE_OPUS_MODEL
+    assert "deprecated" in combined["reason"] and combined["model"] == "opus"
+    assert cmd_resolve_model("opus", "xhigh", "low", {"env": {}})["model"] == "opus"
     with pytest.raises(ResolveError) as exc:
         cmd_resolve_model("opus", profile="turbo")
     assert exc.value.exit_code == 2 and str(exc.value) == "INVALID:profile-level:turbo"
@@ -169,7 +161,7 @@ def test_team_tuning_and_profiles():
         ({}, ("opus", "high")),
         ({"model_override": "sonnet", "effort_override": "high"}, ("sonnet", "high")),
         ({"model_override": "haiku"}, ("haiku", "xhigh")),
-        ({"profile": "low"}, (LOW_PROFILE_OPUS_MODEL, "xhigh")),
+        ({"profile": "low"}, ("opus", "high")),
     ]:
         result = resolve_team(panel(), {"env": {}, **overrides})
         assert result["mode"] == "team" and not result["errors"]
@@ -192,8 +184,7 @@ def test_solo_collapse_and_errors():
     assert result["mode"] == "single" and result["lead"] == "architect"
     assert result["collapsed"] == {"from": 2, "dropped": ["qa-engineer"]}
     assert all(
-        text in result["members"][0]["reason"]
-        for text in ("run tuning override", "low profile:", "solo mode")
+        text in result["members"][0]["reason"] for text in ("run tuning override", "solo mode")
     )
     step = {"agent": ["architect", "qa-engineer", "product-manager"]}
     result = resolve_team(step, {"team_mode": "solo"})

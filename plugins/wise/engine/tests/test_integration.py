@@ -20,7 +20,7 @@ from wise_engine.models import catalog_for
 from wise_engine.paths import PLUGIN_ROOT
 from wise_engine.preflight import apply_answers, fill_answers
 from wise_engine.profile import synthetic_session_id
-from wise_engine.resolve import LOW_PROFILE_OPUS_MODEL, resolve_model_dict
+from wise_engine.resolve import resolve_model_dict
 from wise_engine.units import resolve_unit_phases
 
 BUNDLED = ["ticket-plan", "example-workflow", "ticket-auto", "impl-plan-auto", "code-review"]
@@ -33,10 +33,9 @@ def bundled(name):
     return result["def"]
 
 
-def test_explicit_low_profile_rule_and_default_opus_resolution():
-    assert resolve_model_dict("opus", "high", "low")["model"] == LOW_PROFILE_OPUS_MODEL
-    result = resolve_model_dict(LOW_PROFILE_OPUS_MODEL, "high", "low")
-    assert result["model"] == LOW_PROFILE_OPUS_MODEL
+def test_low_profile_keeps_the_opus_pin_and_default_opus_resolution():
+    result = resolve_model_dict("opus", "high", "low")
+    assert result["model"] == "opus"
     assert "reason" not in result
     assert resolve_model_dict("claude-opus-5-5", "high", "medium")["model"] == "claude-opus-5-5"
 

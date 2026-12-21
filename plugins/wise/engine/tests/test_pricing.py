@@ -16,9 +16,9 @@ def usage(**over):
     "harness,model,expected",
     [
         ("claude", "opus", "claude-opus-5-5"),
-        ("claude", "Sonnet", "claude-sonnet-5-5"),
+        ("claude", "Sonnet", "claude-sonnet-5-6"),
         ("claude", "haiku", "claude-haiku-5-5"),
-        ("claude", "claude-opus-4-8-20260401", "claude-opus-4-8"),
+        ("claude", "claude-opus-5-6-20261201", "claude-opus-5-6"),
         ("codex", "gpt-5-codex", "gpt-5-codex"),
         ("grok", "grok-4.6-latest", "grok-4.6"),
         ("codex", "opus", "opus"),
@@ -38,20 +38,18 @@ def test_price_table():
     assert price_for("claude", "haiku") == dict(
         input=0.1, output=0.5, cache_read=0.01, cache_write=0.125
     )
-    assert price_for("claude", "claude-haiku-4-5") == dict(
-        input=1, output=5, cache_read=0.1, cache_write=1.25
-    )
+    for removed in ("claude-opus-4-8", "claude-haiku-4-5", "claude-fable-5"):
+        assert price_for("claude", removed) is None
     assert price_for("claude", "opus") == dict(input=4, output=20, cache_read=0.2, cache_write=5)
     assert price_for("claude", "fable") == dict(input=8, output=40, cache_read=0.2, cache_write=10)
     assert price_for("claude", "claude-fable-5-1") == dict(
         input=10, output=50, cache_read=0.25, cache_write=12.5
     )
-    assert price_for("claude", "claude-opus-4-8") == dict(
-        input=5, output=25, cache_read=0.5, cache_write=6.25
-    )
+    assert price_for("claude", "claude-sonnet-5-5") == price_for("claude", "sonnet")
     assert price_for("claude", "sonnet") == dict(
-        input=2, output=10, cache_read=0.2, cache_write=2.5
+        input=2, output=10, cache_read=0.1, cache_write=2.5
     )
+    assert price_for("claude", "claude-opus-5-6") == price_for("claude", "opus")
     assert price_for("claude", "claude-sonnet-5") == dict(
         input=2, output=10, cache_read=0.2, cache_write=2.5
     )
@@ -86,7 +84,7 @@ def test_price_table():
 
 
 def test_cost_buckets_and_rounding():
-    assert cost_of(usage(), PRICES["claude-haiku-4-5"]) == 1.8
+    assert cost_of(usage(), PRICES["claude-opus-4-7"]) == 9
     assert cost_of(usage(), PRICES["gpt-5"]) == 1.6875
     assert (
         0

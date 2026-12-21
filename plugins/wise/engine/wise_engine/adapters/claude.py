@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapter_types import AgentHandle, EventCallback, Json
+from ..models import CLAUDE_ALIASES
 from ..permissions import decide_permission
 from ..spawn import SpawnExit, SpawnOptions, clean_env, spawn_clean
 from ._common import (
@@ -42,7 +43,9 @@ AUTH_RE = re.compile(r"Failed to authenticate|OAuth|not logged in|login", re.I)
 def build_argv(req: Json) -> list[str]:
     argv = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
     if req.get("model") and req["model"] != "inherit":
-        argv += ["--model", req["model"]]
+        # Wise owns the aliases: a bare `opus` must not become the CLI's own latest Opus.
+        model = str(req["model"])
+        argv += ["--model", str(CLAUDE_ALIASES.get(model.strip().lower(), model))]
     if "effort" in req:
         argv += ["--effort", effort_map(req["effort"])]
     if "schema" in req:
