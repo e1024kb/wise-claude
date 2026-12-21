@@ -496,13 +496,13 @@ order theirs Bypass permissions, Auto, Approval required, and the engine asks
 one per provider in the harness order above. Effort pickers order theirs
 medium, high, xhigh, low, max. Model pickers show the
 predefined catalog first (`source: catalog`, hand-ordered: for claude Fable
-5.2, Opus 5.5, Opus 4.8, Sonnet 5.5, Haiku 5.5, Haiku 4.5, Fable 5), then the models the
+5.2, Opus 5.5, Opus 5.6, Sonnet 5.6, Haiku 5.5), then the models the
 installed harness reported (`source: harness`) in the harness's own order;
 mention the source in the description
 when the host shows one (`reported by the grok harness`), not in the value.
-For claude the first four catalog entries are Fable 5.2, Opus 5.5, Opus 4.8 and
-Sonnet 5.5, so on Claude Code they are the visible rows and the remaining ids
-go into the question text.
+For claude the first four catalog entries are Fable 5.2, Opus 5.5, Opus 5.6 and
+Sonnet 5.6, so on Claude Code they are the visible rows and Haiku 5.5
+goes into the question text.
 When a skill asks a bounded contextual question without an engine questionary,
 provide concise choices for the known alternatives; use free text only for content
 that cannot reasonably be enumerated. Do not invent an exhaustive option set for

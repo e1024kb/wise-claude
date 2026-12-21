@@ -28,10 +28,7 @@ level="$(cat "${XDG_DATA_HOME:-$HOME/.local/share}/wise/profile/${sid:-none}" 2>
 # substitution strips trailing newlines, and the case guard rejects
 # anything else anyway
 case "$level" in low|medium|max) ;; *) level=medium ;; esac
-# Low-profile Opus rule (MUST): `low` never dispatches Opus 5.5.
-case "$level" in low) opus_model=claude-opus-4-8 ;; *) opus_model=opus ;; esac
 echo "PROFILE_LEVEL=$level"
-echo "PROFILE_OPUS_MODEL=$opus_model"
 ```
 
 Pure shell on the happy path (env var + `cat`) so it works before
@@ -42,26 +39,15 @@ falls through to `medium` like everything else.
 ## Interpretation rules
 
 These mappings select the preferred model, not an implicit cross-harness
-substitution. If unavailable, use the shared model-fallback picker. Preserve
-the low-profile exclusion of Opus 5.5 when constructing options; an approved
-current-harness model is recorded separately from `PROFILE_OPUS_MODEL`.
+substitution. If unavailable, use the shared model-fallback picker.
 
 - `PROFILE_LEVEL` scales **token budget only**: model tiers, optional
   research scope, reviewer effort, team size, and retry caps.
   Each consuming skill owns its concrete mapping table — this fragment
-  never prescribes one, with ONE exception, the low-profile Opus rule:
-- **When executing on Opus, `PROFILE_OPUS_MODEL` is the only Opus model id a consumer
-  may dispatch.** It is `opus` (the alias — the latest Opus, Opus 5.5) at
-  `medium` / `max` and `claude-opus-4-8` at `low`: under the `low`
-  profile wise NEVER dispatches Opus 5.5 (a capability policy, not a
-  cost saving). Wherever a consumer's mapping
-  table says "opus" for a `Task` `model:` (a reviewer, a planner, a
-  fixer, a verification pass), pass `$PROFILE_OPUS_MODEL`, never the
-  literal alias. Sonnet / haiku tiers are unaffected. Workflow runs
-  carry the same value as the `opus_model` run output, and the engine
-  applies the same rule to every model resolved with `--profile low`.
-  An approved non-Opus fallback uses the separately recorded selected model,
-  not this provider-specific variable.
+  never prescribes one.
+- The profile never changes the Opus model. Where a consumer's mapping
+  table says "opus" for a `Task` `model:`, pass the `opus` alias at every
+  level. The host resolves that alias.
 - The invariant every mapping honors: **profiles never change
   correctness rules** — commit conventions, dirty-tree refusals, the
   existence of review gates, push refusals are identical at every

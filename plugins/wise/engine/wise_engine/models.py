@@ -20,18 +20,18 @@ MODEL_CATALOG: dict[str, Any] = {
         {
             "id": "claude-opus-5-5",
             "label": "Opus 5.5",
-            "description": "current Opus",
+            "description": "default Opus",
             "efforts": ["low", "medium", "high"],
         },
         {
-            "id": "claude-opus-4-8",
-            "label": "Opus 4.8",
-            "description": "previous Opus",
+            "id": "claude-opus-5-6",
+            "label": "Opus 5.6",
+            "description": "latest Opus",
             "efforts": ["low", "medium", "high"],
         },
         {
-            "id": "claude-sonnet-5-5",
-            "label": "Sonnet 5.5",
+            "id": "claude-sonnet-5-6",
+            "label": "Sonnet 5.6",
             "description": "latest Sonnet",
             "efforts": ["low", "medium"],
         },
@@ -39,18 +39,6 @@ MODEL_CATALOG: dict[str, Any] = {
             "id": "claude-haiku-5-5",
             "label": "Haiku 5.5",
             "description": "cheap tier for simple steps",
-            "efforts": ["low", "medium", "high"],
-        },
-        {
-            "id": "claude-haiku-4-5",
-            "label": "Haiku 4.5",
-            "description": "previous Haiku",
-            "efforts": ["medium"],
-        },
-        {
-            "id": "claude-fable-5",
-            "label": "Fable 5",
-            "description": "previous Fable",
             "efforts": ["low", "medium", "high"],
         },
     ],
@@ -144,6 +132,12 @@ TYPED_ONLY_CATALOG: dict[str, Any] = {
             "efforts": ["low", "medium", "high"],
         },
         {
+            "id": "claude-sonnet-5-5",
+            "label": "Sonnet 5.5",
+            "description": "previous Sonnet, accepted when typed",
+            "efforts": ["low", "medium"],
+        },
+        {
             "id": "claude-sonnet-5",
             "label": "Sonnet 5",
             "description": "previous Sonnet, accepted when typed",
@@ -231,7 +225,7 @@ TYPED_ONLY_CATALOG: dict[str, Any] = {
 CLAUDE_ALIASES: dict[str, Any] = {
     "fable": "claude-fable-5-2",
     "opus": "claude-opus-5-5",
-    "sonnet": "claude-sonnet-5-5",
+    "sonnet": "claude-sonnet-5-6",
     "haiku": "claude-haiku-5-5",
 }
 

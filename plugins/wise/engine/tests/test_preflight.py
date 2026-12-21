@@ -146,7 +146,8 @@ def test_stage_order_and_explicit_answers():
     assert [o["value"] for o in eq["options"]] == ["medium", "high", "low"]
     assert eq["options"][1]["label"] == "high (default)"
     answer["effort.analyze-design"] = "medium"
-    answer.update({f"model.{g}": "claude-haiku-4-5" for g in groups(defn)[1:]})
+    answer.update({f"model.{g}": "claude-haiku-5-5" for g in groups(defn)[1:]})
+    answer.update({f"effort.{g}": "medium" for g in groups(defn)[1:]})
     stage = p.build_questionary(defn, ready, answer)
     assert [i for i in ids(stage) if not i.startswith("input.")] == []
     assert ids(stage) == [i for i in INPUTS if i not in MODES]
@@ -197,11 +198,9 @@ def test_model_options_carry_source_and_accept_harness_reported_models():
     assert [o["value"] for o in question["options"]] == [
         "claude-fable-5-2",
         "claude-opus-5-5",
-        "claude-opus-4-8",
-        "claude-sonnet-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-haiku-5-5",
-        "claude-haiku-4-5",
-        "claude-fable-5",
     ]
     assert all(o["source"] == "catalog" for o in question["options"])
 

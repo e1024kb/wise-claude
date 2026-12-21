@@ -283,7 +283,7 @@ teams): `analyze-design` acts as `ux-designer`, `codebase-audit` as
 `build-plan` / `refine-plan` as `architect` (build-plan also covers
 the product-manager / software-engineer / qa-engineer lenses).
 
-**Model tiering** (`opus` = the latest Opus, Opus 5.5) comes from the
+**Model tiering** (`opus` = the default Opus, Opus 5.5) comes from the
 seven per-step tuning groups: `gap-analysis`, `build-plan`,
 `refine-plan` and `implement` default to `opus / xhigh`, which Opus 5.5's
 policy ceiling resolves to `high` (see

@@ -377,7 +377,7 @@ def test_tuning_profiles_defaults_and_bindings():
                 },
                 "profiles": {
                     "low": {
-                        "tuning": {"g": "claude-opus-4-8 / high"},
+                        "tuning": {"g": "claude-opus-5-5 / high"},
                         "caps": {"max_fix_attempts": 3},
                         "step-preset": "quick",
                         "team-mode": "solo",
@@ -403,7 +403,7 @@ def test_tuning_profiles_defaults_and_bindings():
     note(result, "tuning.groups[2].default", "manual")
     assert definition["profiles"] == {
         "low": {
-            "tuning": {"g": {"model": "claude-opus-4-8", "effort": "high"}},
+            "tuning": {"g": {"model": "claude-opus-5-5", "effort": "high"}},
             "caps": {"max_fix_attempts": 3},
         },
         "medium": {},
