@@ -86,6 +86,91 @@ def test_session_id_is_not_a_credential(world):
     assert world.hub.resolve(Identity(500, "s", "mcp"), "known") == first["endpoint_id"]
 
 
+def resume(world, pid: int, session_id: str = "sid", project: str = "proj", **options):
+    cwd = world.root / project
+    cwd.mkdir(exist_ok=True)
+    return world.hub.open_session(
+        Identity(pid, "s", "hook"), cwd=str(cwd), session_id=session_id, **options
+    )
+
+
+def test_a_resumed_session_takes_back_its_endpoint(world):
+    """A new process with the session id of a dead process keeps the name and the children."""
+    parent = world.session("boss", session_id="sid", hooks=True)
+    old_pid = world.pid
+    child = world.child(parent, "kid")
+    world.hub.subscribe(parent, "topic/news")
+    world.hub.publish(child, to="@parent", body="before")
+    world.dead.add(old_pid)
+
+    # Some harnesses name the start of a resumed session `startup`, so `fresh` changes nothing.
+    back = resume(world, 700, hooks=True, fresh=True)
+    assert back["endpoint_id"] == parent and back["name"] == "boss" and back["created"] is False
+    assert world.hub.resolve(Identity(700, "s", "mcp"), "sid") == parent
+    assert world.hub.resolve(Identity(old_pid, "s", "mcp"), "sid") is None
+    assert [item["body"] for item in world.hub.fetch(parent)["messages"]] == ["before"]
+    world.hub.publish(child, to="@parent", body="after")
+    world.hub.publish(child, to="topic/news", body="news")
+    assert [item["body"] for item in world.hub.fetch(parent)["messages"]] == ["after", "news"]
+    world.hub.publish(parent, to="session/kid", body="do it", type="command")
+    assert world.hub.fetch(child)["messages"][0]["type"] == "command"
+    world.step(core.NEW_SESSION_GRACE_S + 30, alive=(parent, child))
+    assert world.hub.resolve(Identity(700, "s", "mcp"), "sid") == parent
+    kinds = [row["kind"] for row in world.hub.db.execute("SELECT kind FROM audit").fetchall()]
+    assert kinds.count("resume") == 1
+
+
+def test_a_resume_does_not_take_the_endpoint_of_a_session_that_runs(world):
+    parent = world.session("boss", session_id="sid")
+    assert resume(world, 700)["endpoint_id"] != parent
+    # Another project and a caller with a used endpoint get no endpoint back.
+    world.dead.add(world.pid)
+    assert resume(world, 701, project="other")["endpoint_id"] != parent
+    used = world.session("used")
+    world.hub.publish(used, to="session/boss", body="x")
+    again = world.hub.open_session(
+        Identity(world.pid, "s", "hook"), cwd=str(world.root / "proj"), session_id="sid"
+    )
+    assert again["endpoint_id"] == used
+
+
+def test_a_resume_replaces_the_endpoint_that_the_tool_process_made_first(world):
+    parent = world.session("boss", session_id="sid")
+    world.dead.add(world.pid)
+    blank = world.hub.open_session(Identity(700, "s", "mcp"), cwd=str(world.root / "proj"))
+    back = resume(world, 700)
+    assert back["endpoint_id"] == parent and back["name"] == "boss"
+    assert code(lambda: world.hub.touch(blank["endpoint_id"])) == "NOT_JOINED"
+    assert world.hub.resolve(Identity(700, "s", "mcp"), None) == parent
+    names = [row["name"] for row in world.hub.db.execute("SELECT name FROM endpoints").fetchall()]
+    assert blank["name"] not in names
+
+
+def test_a_resume_after_the_keep_time_gets_the_parent_and_the_children_back(world):
+    top = world.session("top")
+    parent = world.child(top, "boss")
+    world.hub.open_session(
+        Identity(world.pid, "s", "hook"), cwd=str(world.root / "proj"), session_id="sid"
+    )
+    old_pid = world.pid
+    child = world.child(parent, "kid")
+    world.dead.add(old_pid)
+    world.step(core.NEW_SESSION_GRACE_S + core.TOMBSTONE_S + 60, alive=(top, child))
+    state = world.hub.db.execute("SELECT state FROM endpoints WHERE id=?", (parent,)).fetchone()
+    assert state["state"] == "gone"
+    assert code(lambda: world.hub.publish(child, to="@parent", body="x")) != ""
+    taken = world.session("boss")
+
+    back = resume(world, 700)
+    assert back["endpoint_id"] == parent and back["name"] != "boss"
+    assert world.hub.resolve(Identity(world.pid, "s", "mcp")) == taken
+    world.hub.publish(child, to="@parent", body="again")
+    assert [item["body"] for item in world.hub.fetch(parent)["messages"]] == ["again"]
+    world.hub.publish(parent, to="@parent", body="up")
+    assert "up" in [item["body"] for item in world.hub.fetch(top)["messages"]]
+    world.hub.publish(parent, to="session/kid", body="do it", type="command")
+
+
 def test_join_names_and_rebind(world):
     a = world.session("alpha")
     identity = Identity(world.pid, "s", "hook")

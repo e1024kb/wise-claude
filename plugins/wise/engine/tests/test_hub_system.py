@@ -500,6 +500,19 @@ async def test_ended_session_is_unreachable_and_a_resume_takes_it_back(cluster):
     assert (await alpha.call("peers"))["peers"][0]["presence"] == "idle"
 
 
+async def test_a_resume_in_a_new_process_takes_the_endpoint_back(cluster):
+    alpha = await cluster.session("alpha")
+    await alpha.call("hook", event="SessionStart", source="startup", session_id="sid-1")
+    other = await cluster.session("other")
+    await other.call("publish", to="session/alpha", body="late")
+    # A test owner process is never alive for the hub, thus the old owner is dead.
+    again = await cluster.session()
+    again.base["test_anchor"] = 5005
+    resumed = await again.call("hook", event="SessionStart", source="resume", session_id="sid-1")
+    assert resumed["name"] == "alpha" and "late" in resumed["context"]
+    assert [peer["name"] for peer in (await other.call("peers"))["peers"]] == ["alpha"]
+
+
 # ----- settings and safety -------------------------------------------------------------
 
 
