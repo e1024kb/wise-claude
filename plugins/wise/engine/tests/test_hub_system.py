@@ -1425,9 +1425,14 @@ async def test_three_threads_of_one_host_process_get_three_endpoints(root):
             thread = {"T3CODE_THREAD_ID": name}
             own = json.loads(cli(root, "comm", "peers", "--json", anchor=2, **thread).stdout)
             assert (own["self"]["name"], own["self"]["parent"]) == (name, "boss")
+        # The host starts one new process for all threads. Each thread continues its session.
+        for name in ("kid-a", "kid-b", "kid-c"):
+            thread = {"T3CODE_THREAD_ID": name}
+            own = json.loads(cli(root, "comm", "peers", "--json", anchor=3, **thread).stdout)
+            assert (own["self"]["name"], own["self"]["parent"]) == (name, "boss")
         # A fourth thread that did not join gets its own endpoint.
         other = {"T3CODE_THREAD_ID": "kid-d"}
-        fresh = json.loads(cli(root, "comm", "peers", "--json", anchor=2, **other).stdout)["self"]
+        fresh = json.loads(cli(root, "comm", "peers", "--json", anchor=3, **other).stdout)["self"]
         assert fresh["name"] not in ("kid-a", "kid-b", "kid-c") and "parent" not in fresh
     finally:
         cli(root, "comm", "off")

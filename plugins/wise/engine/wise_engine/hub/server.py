@@ -32,7 +32,7 @@ from ..protocol import RPC_INVALID_PARAMS
 from ..rpc import CallContext, Connection, RpcError, RpcHandlerMap, domain_error
 from ..scheduler import UNDEFINED
 from ..version import plugin_version
-from . import HUB_NAME, PROTOCOL, SESSION_ID_NEEDED, host_id
+from . import HUB_NAME, PROTOCOL, SESSION_ID_NEEDED
 from .core import HOOK_BUDGET, QUIET_S, Hub, HubError, Identity
 from .render import render, session_intro, summary
 from .settings import hub_dir, read_settings
@@ -247,10 +247,7 @@ class HubService:
 
     def _one_session(self, peer: Peer) -> None:
         """Refuse a caller that can be one of several sessions. A new endpoint would be a third."""
-        if host_id(peer.session_id):
-            # The id of the host tells the threads of one host process apart.
-            return
-        if self.hub.ambiguous(peer.identity) and not self.hub.resolve(
+        if self.hub.ambiguous(peer.identity, peer.session_id) and not self.hub.resolve(
             peer.identity, peer.session_id
         ):
             raise HubError(SESSION_ID_NEEDED, SESSION_ID_TEXT)
@@ -533,7 +530,7 @@ class HubService:
         if endpoint is None:
             advice.append(
                 SESSION_ID_TEXT
-                if self.hub.ambiguous(peer.identity)
+                if self.hub.ambiguous(peer.identity, peer.session_id)
                 else "This session has no endpoint yet. Call wise_comm_join."
             )
         else:

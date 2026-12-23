@@ -746,6 +746,8 @@ such a process. It defends a session against text from another session.
   One process of a host can run more than one thread: T3 Code runs all
   Codex threads in one process. Each thread then gets its own endpoint.
   An endpoint with the id of one thread never goes to another thread.
+  An endpoint without a session id has no such protection. A tool process
+  of plugin 10.3.0 or older makes such an endpoint.
 - S3. Each value that another session wrote (a body, a preview of an
   observed message, an ack note, a file path) arrives inside a tag with a
   random part for each render. This applies to the hook path, to each
