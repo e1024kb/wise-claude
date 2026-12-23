@@ -530,8 +530,15 @@ gives the work for a group to its members in turn.
   alive. The check does not apply in the first 2 minutes of a session.
 - A session that returns in the 10-minute wait from the same process gets
   its endpoint and its open deliveries back.
-- `/clear` and a context compaction keep the endpoint and the name. A new
-  process that resumes an old session gets a new endpoint and a new name.
+- `/clear` and a context compaction keep the endpoint and the name.
+- A new process that resumes an old session gets the endpoint of that
+  session back, when the old owner process is dead. The session id and the
+  project must be the same. The name, the parent, the children, the
+  subscriptions and the open deliveries stay.
+- After the 10-minute wait the endpoint is `gone`. A resume then gets back
+  the parent and the children. The subscriptions and the open deliveries
+  are lost. The name changes when another session took it. The parent gets
+  no notice of the return.
 - When a child becomes `gone`, the hub sends one notice to its parent.
 
 ### Round robin
@@ -715,7 +722,13 @@ such a process. It defends a session against text from another session.
   a shell or a launcher, with its start time. The hooks, the tool process
   and the command line of one session thus have the same identity. A caller
   cannot name a session of another process as itself. A session id is not a
-  credential. When one process runs more than one session, the hub asks for
+  credential: it never gives a caller the endpoint of a session that runs.
+  A session id selects an endpoint in one more case. The owner process of
+  that endpoint is dead, the project is the same, and the caller has no
+  endpoint that sent or received a message. The caller then continues that
+  session (a resume). A process of the user that knows the id of an ended
+  session can thus continue it. The hub shows no session id to a session.
+  When one process runs more than one session, the hub asks for
   the session id (`SESSION_ID_NEEDED`), and that id selects the session.
   The hub cannot tell the sessions of one process apart in another way.
 - S3. Each value that another session wrote (a body, a preview of an
@@ -799,8 +812,9 @@ wise-engine hub serve | start | stop | status
   command line, and reads its messages between steps.
 - The wake watcher starts at the end of a turn. A session that had no turn
   yet does not wake.
-- A new process that resumes an old session gets a new endpoint and a new
-  name. The old name stays `unreachable` for 10 minutes.
+- A resume in a new process keeps the address only when the harness gives
+  the same session id to the new process. A resume with a new session id
+  gets a new endpoint and a new name.
 - Each session lists the 12 `wise_comm_*` tools also while messaging is
   off. They then return `PAUSED`.
 - The receipt of a handover proves that the hook or the tool process got a

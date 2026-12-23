@@ -487,6 +487,68 @@ class Hub:
                     return str(row["id"])
         return str(rows[0]["id"]) if len(rows) == 1 else None
 
+    def _unused(self, endpoint_id: str) -> bool:
+        """True for an endpoint that a tool process made a moment ago and that did nothing."""
+        row = self.db.execute("SELECT * FROM endpoints WHERE id=?", (endpoint_id,)).fetchone()
+        if row is None or row["session_id"] is not None or row["parent_id"] is not None:
+            return False
+        if self.clock.now() - row["joined_at"] > NEW_SESSION_GRACE_S:
+            return False
+        for query in (
+            "SELECT 1 FROM deliveries WHERE receiver_id=?",
+            "SELECT 1 FROM messages WHERE sender_id=?",
+            "SELECT 1 FROM subscriptions WHERE endpoint_id=?",
+            "SELECT 1 FROM endpoints WHERE parent_id=?",
+            "SELECT 1 FROM tokens WHERE parent_id=?",
+        ):
+            if self.db.execute(query + " LIMIT 1", (endpoint_id,)).fetchone() is not None:
+                return False
+        return True
+
+    def _drop_unused(self, endpoint_id: str) -> None:
+        self.db.execute("DELETE FROM events WHERE endpoint_id=?", (endpoint_id,))
+        self.db.execute("DELETE FROM endpoints WHERE id=?", (endpoint_id,))
+        for key in (self._lease, self._activity, self._busy, self._blocks, self._seen_write):
+            key.pop(endpoint_id, None)
+
+    def _earlier_endpoint(
+        self, identity: Identity, session_id: str, cwd: str, current: str | None
+    ) -> str | None:
+        """Find the endpoint that a resumed session had in a process that ended.
+
+        A harness that starts a new process for an old session keeps the session id. The
+        new process gets the endpoint back, with its name, its parent and its children.
+        A session id is not a credential: this applies only when the owner process of that
+        endpoint is dead, so a caller cannot take the endpoint of a session that runs.
+        """
+        if self._process_alive is None or identity.anchor_pid is None:
+            return None
+        if current is not None and not self._unused(current):
+            return None
+        project = project_of(cwd)
+        for row in self.db.execute(
+            "SELECT * FROM endpoints WHERE session_id=? AND project=? AND role!='expected' "
+            "AND anchor_pid IS NOT NULL ORDER BY last_seen DESC",
+            (session_id, project),
+        ).fetchall():
+            if row["id"] == current:
+                continue
+            if self._process_alive(row["anchor_pid"], row["anchor_start"]):
+                return None
+            if row["state"] == "gone":
+                # The name can belong to another session now. The links to the parent and
+                # to the children stay. The subscriptions and the open messages are lost.
+                holder = self._by_name(row["name"])
+                name = row["name"] if holder is None else self._free_name(Path(cwd).name)
+                self.db.execute(
+                    "UPDATE endpoints SET state='tombstone', gone_at=NULL, gone_reason=NULL, "
+                    "name=? WHERE id=?",
+                    (name, row["id"]),
+                )
+            self._audit("resume", row["id"], None, pid=identity.anchor_pid)
+            return str(row["id"])
+        return None
+
     def ambiguous(self, identity: Identity) -> bool:
         """True when more than one session runs below the anchor process of a connection."""
         count = self.db.execute(
@@ -527,6 +589,12 @@ class Hub:
                 ).fetchone()["session_id"]
                 if known is not None and known != session_id:
                     endpoint_id = None
+            if session_id and not fresh and token_row is None:
+                earlier = self._earlier_endpoint(identity, session_id, cwd, endpoint_id)
+                if earlier is not None:
+                    if endpoint_id is not None:
+                        self._drop_unused(endpoint_id)
+                    endpoint_id = earlier
             if endpoint_id is None and token_row is not None:
                 endpoint_id = str(token_row["endpoint_id"])
             created = endpoint_id is None
