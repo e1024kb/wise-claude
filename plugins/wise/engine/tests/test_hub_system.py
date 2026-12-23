@@ -1063,6 +1063,27 @@ async def test_link_follows_a_resync(cluster):
         await link.close()
 
 
+async def test_the_link_of_a_tool_process_sends_the_thread_id_of_the_host(cluster):
+    """The tool process of a harness without a session id keeps its endpoint in a new process."""
+    alpha = await mcp_of(cluster, 7)
+    await alpha.call("join", name="boss", cwd=str(Path(cluster.root) / "proj"))
+    token = (await alpha.call("spawn_token", name="kid"))["token"]
+    env = {**cluster.options.get("env", env_for(cluster.root)), "T3CODE_THREAD_ID": "thread-9"}
+    names = []
+    for anchor in (80, 81):
+        link = HubLink({**cluster.options, "env": env})
+        assert link.base["session_id"] == "t3:thread-9"
+        link.base.update(test_anchor=anchor, cwd=str(Path(cluster.root) / "proj"))
+        try:
+            if anchor == 80:
+                await link.call("join", {"parent_token": token})
+            own = (await link.call("peers"))["self"]
+            names.append((own["name"], own.get("parent")))
+        finally:
+            await link.close()
+    assert names == [("kid", "boss"), ("kid", "boss")]
+
+
 async def test_two_sessions_of_one_process_need_the_session_id(cluster):
     for session_id in ("s1", "s2"):
         side = await mcp_of(cluster, 7)
@@ -1356,6 +1377,35 @@ async def test_a_cancelled_wait_leaves_no_event(monkeypatch):
         assert service._events == {}
     finally:
         release.set()
+
+
+async def test_the_thread_id_of_the_host_keeps_the_endpoint_of_a_new_process(root):
+    """A harness without a session id keeps its name when the host starts a new process."""
+    from wise_engine.version import plugin_version
+
+    (await ensure_hub(**options_for(root, version=plugin_version()))).close()
+    assert cli(root, "comm", "on").returncode == 0
+    thread = {"T3CODE_THREAD_ID": "thread-1"}
+    try:
+        assert cli(root, "comm", "join", "--name", "boss", anchor=1).returncode == 0
+        token = json.loads(cli(root, "comm", "invite", "kid", "--json", anchor=1).stdout)["token"]
+        join = ("comm", "join", "--parent-token", token, "--json")
+        assert json.loads(cli(root, *join, anchor=2, **thread).stdout)["name"] == "kid"
+        assert cli(root, "comm", "subscribe", "topic/news", anchor=2, **thread).returncode == 0
+        # A test owner process is never alive for the hub, thus process 2 is dead here.
+        again = json.loads(cli(root, "comm", "peers", "--json", anchor=3, **thread).stdout)["self"]
+        assert (again["name"], again["parent"]) == ("kid", "boss")
+        assert [item["channel"] for item in again["subscriptions"]] == ["topic/news"]
+        sent = cli(root, "comm", "publish", "--to", "@parent", "--body", "x", anchor=3, **thread)
+        assert sent.returncode == 0
+        other = {"T3CODE_THREAD_ID": "thread-2"}
+        fresh = json.loads(cli(root, "comm", "peers", "--json", anchor=4, **other).stdout)["self"]
+        assert fresh["name"] != "kid" and "parent" not in fresh
+        # An id that the caller gives wins over the id of the host.
+        named = ("comm", "peers", "--json", "--session", "own-id")
+        assert json.loads(cli(root, *named, anchor=5, **thread).stdout)["self"]["name"] != "kid"
+    finally:
+        cli(root, "comm", "off")
 
 
 def test_the_owner_process_names_the_harness(monkeypatch):

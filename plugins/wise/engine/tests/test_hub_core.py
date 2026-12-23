@@ -171,6 +171,87 @@ def test_a_resume_after_the_keep_time_gets_the_parent_and_the_children_back(worl
     world.hub.publish(parent, to="session/kid", body="do it", type="command")
 
 
+def test_the_id_of_the_host_gives_way_to_the_id_of_the_harness(world):
+    """The tool process sends the thread id of the host. The hook sends the session id."""
+    cwd = str(world.root / "proj")
+    tool = world.hub.open_session(Identity(700, "s", "mcp"), cwd=cwd, session_id="t3:th")
+    start = world.hub.open_session(
+        Identity(700, "s", "hook"), cwd=cwd, session_id="sid", hooks=True, fresh=True
+    )
+    assert start["endpoint_id"] == tool["endpoint_id"] and start["created"] is False
+    world.hub.open_session(Identity(700, "s", "mcp"), cwd=cwd, session_id="t3:th")
+    stored = world.hub.db.execute("SELECT session_id FROM endpoints").fetchall()
+    assert [row["session_id"] for row in stored] == ["sid"]
+    world.hub.subscribe(tool["endpoint_id"], "topic/x")
+
+    world.dead.add(700)
+    blank = world.hub.open_session(Identity(701, "s", "mcp"), cwd=cwd, session_id="t3:th")
+    assert blank["endpoint_id"] != tool["endpoint_id"]
+    back = world.hub.open_session(Identity(701, "s", "hook"), cwd=cwd, session_id="sid")
+    assert back["endpoint_id"] == tool["endpoint_id"] and back["name"] == tool["name"]
+    assert world.hub.resolve(Identity(701, "s", "mcp"), "t3:th") == tool["endpoint_id"]
+    assert len(world.hub.db.execute("SELECT id FROM endpoints").fetchall()) == 1
+
+
+def test_a_session_with_only_the_id_of_the_host_takes_back_its_endpoint(world):
+    parent = world.session("boss")
+    token = world.hub.spawn_token(parent, "kid")["token"]
+    cwd = str(world.root / "proj")
+    first = world.hub.open_session(
+        Identity(800, "s", "mcp"), cwd=cwd, harness="codex", session_id="t3:th"
+    )
+    child = world.hub.open_session(
+        Identity(800, "s", "mcp"), cwd=cwd, session_id="t3:th", parent_token=token
+    )
+    assert child["endpoint_id"] == first["endpoint_id"] and child["name"] == "kid"
+    # The same thread in a process that runs gets no endpoint of another process.
+    assert (
+        world.hub.open_session(Identity(801, "s", "mcp"), cwd=cwd, session_id="t3:th")[
+            "endpoint_id"
+        ]
+        != child["endpoint_id"]
+    )
+    world.dead.update({800, 801})
+    back = world.hub.open_session(
+        Identity(802, "s", "cli"), cwd=cwd, harness="claude", session_id="t3:th"
+    )
+    assert back["endpoint_id"] == child["endpoint_id"]
+    assert (back["name"], back["parent"], back["harness"]) == ("kid", "boss", "claude")
+    world.hub.publish(parent, to="session/kid", body="go", type="command")
+
+
+def test_two_processes_of_one_thread_do_not_hide_the_endpoint_with_the_parent(world):
+    parent = world.session("boss")
+    token = world.hub.spawn_token(parent, "kid")["token"]
+    cwd = str(world.root / "proj")
+    child = world.hub.open_session(
+        Identity(800, "s", "mcp"), cwd=cwd, session_id="t3:th", parent_token=token
+    )
+    world.clock.advance(5)
+    other = world.hub.open_session(Identity(801, "s", "cli"), cwd=cwd, session_id="t3:th")
+    assert other["endpoint_id"] != child["endpoint_id"]
+    # The other process runs: the new process still gets the endpoint of the dead one.
+    world.dead.add(800)
+    back = world.hub.open_session(Identity(802, "s", "cli"), cwd=cwd, session_id="t3:th")
+    assert (back["endpoint_id"], back["name"]) == (child["endpoint_id"], "kid")
+    # Both are dead: the endpoint with the parent wins over the newer blank endpoint.
+    world.dead.update({801, 802})
+    again = world.hub.open_session(Identity(803, "s", "cli"), cwd=cwd, session_id="t3:th")
+    assert (again["endpoint_id"], again["parent"]) == (child["endpoint_id"], "boss")
+
+
+def test_host_session_id_reads_the_thread_id():
+    from wise_engine.hub import host_id, host_session_id
+
+    assert host_session_id({"T3CODE_THREAD_ID": " th-1 "}) == "t3:th-1"
+    assert host_session_id({}) is None and host_session_id({"T3CODE_THREAD_ID": "a\nb"}) is None
+    both = {"CURSOR_CONVERSATION_ID": "c-1", "T3CODE_THREAD_ID": "th-1"}
+    assert host_session_id({"CURSOR_CONVERSATION_ID": "c-1"}) == "cursor:c-1"
+    assert host_session_id(both) == "t3:th-1"
+    assert host_id("t3:th-1") and host_id("cursor:c-1")
+    assert not host_id("sid") and not host_id(None)
+
+
 def test_join_names_and_rebind(world):
     a = world.session("alpha")
     identity = Identity(world.pid, "s", "hook")

@@ -730,6 +730,16 @@ such a process. It defends a session against text from another session.
   session can thus continue it, with the parent and the children of that
   session. The hub shows no session id to a session. The transcript files
   of a harness on the disk of the user can show one.
+  Codex, Antigravity and a harness of another host give no session id.
+  The command line and the tool process then send the id that the host
+  application gives to the session: `T3CODE_THREAD_ID` (prefix `t3:`), or
+  `CURSOR_CONVERSATION_ID` (prefix `cursor:`). The same resume rule applies
+  to this id. The id of the harness wins: an id of the host never replaces
+  it. A process below the session has the same environment. It can
+  continue the session only after the owner process is dead.
+  More than one endpoint can have one id of the host. An endpoint with a
+  live owner process stays with that process. Of the other endpoints, the
+  one with a parent or a child is taken first, then the newest one.
   When one process runs more than one session, the hub asks for
   the session id (`SESSION_ID_NEEDED`), and that id selects the session.
   The hub cannot tell the sessions of one process apart in another way.
@@ -814,9 +824,11 @@ wise-engine hub serve | start | stop | status
   command line, and reads its messages between steps.
 - The wake watcher starts at the end of a turn. A session that had no turn
   yet does not wake.
-- A resume in a new process keeps the address only when the harness gives
-  the same session id to the new process. A resume with a new session id
-  gets a new endpoint and a new name.
+- A resume in a new process keeps the address only when the new process
+  has the same session id. Claude Code gives the id. For each other
+  harness the id comes from T3 Code (`T3CODE_THREAD_ID`) or from Cursor
+  (`CURSOR_CONVERSATION_ID`). A harness in another host application gets a
+  new endpoint and a new name when its process ends.
 - Each session lists the 12 `wise_comm_*` tools also while messaging is
   off. They then return `PAUSED`.
 - The receipt of a handover proves that the hook or the tool process got a
