@@ -263,6 +263,10 @@ def test_two_threads_of_one_host_process_get_two_endpoints(world):
     assert world.hub.resolve(shared, "t3:three") is None
     assert world.hub.resolve(shared) is None and world.hub.ambiguous(shared)
     assert not world.hub.ambiguous(shared, "t3:three")
+    # A session with an id of the harness in the same process is not the new thread.
+    world.hub.open_session(shared, cwd=cwd, session_id="harness-1", fresh=True)
+    assert world.hub.resolve(shared, "t3:three") is None
+    assert world.hub.resolve(shared, "t3:one") == first["endpoint_id"]
 
 
 def test_a_thread_id_does_not_select_one_of_two_harness_sessions(world):

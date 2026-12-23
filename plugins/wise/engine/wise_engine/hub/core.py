@@ -486,10 +486,11 @@ class Hub:
             for row in rows:
                 if row["session_id"] == session_id:
                     return str(row["id"])
-            if host_id(session_id):
+            if host_id(session_id) and any(host_id(row["session_id"]) for row in rows):
                 # One process of a host can run more than one thread. An endpoint with
-                # the id of another thread belongs to that thread.
-                rows = [row for row in rows if not host_id(row["session_id"])]
+                # the id of another thread belongs to that thread. The caller is then a
+                # new thread, thus no other endpoint of the process is its endpoint.
+                return None
         return str(rows[0]["id"]) if len(rows) == 1 else None
 
     def _unused(self, endpoint_id: str) -> bool:
