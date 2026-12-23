@@ -1408,6 +1408,31 @@ async def test_the_thread_id_of_the_host_keeps_the_endpoint_of_a_new_process(roo
         cli(root, "comm", "off")
 
 
+async def test_three_threads_of_one_host_process_get_three_endpoints(root):
+    """One host process can run many threads. The thread id selects the endpoint."""
+    from wise_engine.version import plugin_version
+
+    (await ensure_hub(**options_for(root, version=plugin_version()))).close()
+    assert cli(root, "comm", "on").returncode == 0
+    try:
+        assert cli(root, "comm", "join", "--name", "boss", anchor=1).returncode == 0
+        for name in ("kid-a", "kid-b", "kid-c"):
+            thread = {"T3CODE_THREAD_ID": name}
+            token = json.loads(cli(root, "comm", "invite", name, "--json", anchor=1).stdout)
+            join = ("comm", "join", "--parent-token", token["token"], "--json")
+            assert json.loads(cli(root, *join, anchor=2, **thread).stdout)["name"] == name
+        for name in ("kid-a", "kid-b", "kid-c"):
+            thread = {"T3CODE_THREAD_ID": name}
+            own = json.loads(cli(root, "comm", "peers", "--json", anchor=2, **thread).stdout)
+            assert (own["self"]["name"], own["self"]["parent"]) == (name, "boss")
+        # A fourth thread that did not join gets its own endpoint.
+        other = {"T3CODE_THREAD_ID": "kid-d"}
+        fresh = json.loads(cli(root, "comm", "peers", "--json", anchor=2, **other).stdout)["self"]
+        assert fresh["name"] not in ("kid-a", "kid-b", "kid-c") and "parent" not in fresh
+    finally:
+        cli(root, "comm", "off")
+
+
 def test_the_owner_process_names_the_harness(monkeypatch):
     from wise_engine.hub import server
     from wise_engine.hub.core import Identity
