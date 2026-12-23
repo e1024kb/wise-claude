@@ -643,6 +643,9 @@ def test_launcher_follows_a_version_folder_that_an_upgrade_replaced(tmp_path: Pa
     installation(cache / "9.0.0", "9.0.0")
     newest = installation(cache / "10.0.0", "10.0.0")
     (cache / "11.0.0").mkdir()
+    # A manifest that is not an object does not stop the search.
+    (cache / "12.0.0/.claude-plugin").mkdir(parents=True)
+    (cache / "12.0.0/.claude-plugin/plugin.json").write_text("[]")
     (cache / "notes").mkdir()
     assert resolve_root(registry, "codex") == newest
     # A folder that is not a version folder has no replacement.

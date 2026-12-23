@@ -569,7 +569,10 @@ class Hub:
                     "session_id=COALESCE(?,session_id), hooks=MAX(hooks,?), "
                     "anchor_pid=COALESCE(?,anchor_pid), anchor_start=COALESCE(?,anchor_start), "
                     "permission_mode=COALESCE(?,permission_mode), last_seen=?, "
-                    "harness=CASE WHEN harness IN ('unknown','expected') THEN ? ELSE harness END, "
+                    # `shell` is the label of a command line caller that named no harness.
+                    # A later call that names one replaces it.
+                    "harness=CASE WHEN harness IN ('unknown','expected') "
+                    "OR (harness='shell' AND ? NOT IN ('unknown','shell')) THEN ? ELSE harness END, "
                     "cwd=CASE WHEN role='expected' THEN ? ELSE cwd END, "
                     "project=CASE WHEN role='expected' THEN ? ELSE project END, "
                     "role=CASE WHEN role='expected' THEN 'session' ELSE role END WHERE id=?",
@@ -581,6 +584,7 @@ class Hub:
                         identity.anchor_start,
                         permission_mode,
                         now,
+                        harness,
                         harness,
                         cwd,
                         project_of(cwd),

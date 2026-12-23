@@ -230,7 +230,7 @@ async def comm_command(argv: list[str], io: Any) -> int:
                 result = await client.call("overview", base)
                 _show(io, result, as_json, _status_text(result))
             elif sub == "health":
-                _show(io, await client.call("health", base), as_json)
+                _show(io, frame_cli(await client.call("health", base)), as_json)
             elif sub == "trace":
                 _show(
                     io,

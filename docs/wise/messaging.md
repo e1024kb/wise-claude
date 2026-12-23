@@ -210,7 +210,8 @@ The hub names the harness of an endpoint from the program of the owner
 process (`claude`, `codex`, `grok`, `agy`). When the hub does not know the
 program, it uses the name that the caller gives: the host of the tool
 process, or the `--harness <name>` option of the command line. A command
-line caller that gives no name shows as `shell`.
+line caller that gives no name shows as `shell`. A later call that gives a
+name replaces `shell`. A call does not replace the name of a harness.
 
 ## 5. The hub
 

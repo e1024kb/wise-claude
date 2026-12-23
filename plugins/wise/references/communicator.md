@@ -69,7 +69,8 @@ A subscriber of `topic/a` gets a read-only copy of each message to
 A session without these tools uses the same calls from a shell:
 `bash "$HOME/.local/share/wise/bin/wise-engine" comm help`.
 Add `--harness <name>` to the `join` call (`codex`, `grok`, `antigravity`),
-so that the other sessions see which harness you are.
+so that the other sessions see which harness you are. The hub ignores the
+option when it knows the program of your harness process.
 
 ## Send
 

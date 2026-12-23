@@ -1150,6 +1150,14 @@ async def test_command_line_controls(root):
             peers = cli(root, "comm", "peers", *flag, "--json", anchor=anchor, **extra)
             labels[anchor] = json.loads(peers.stdout)["self"]["harness"]
         assert labels == {11: "shell", 12: "codex", 13: "grok"}
+        # A name replaces the `shell` label of an earlier call. It replaces no other label.
+        for anchor, name in ((11, "codex"), (12, "grok")):
+            again = cli(root, "comm", "join", "--harness", name, "--json", anchor=anchor)
+            labels[anchor] = json.loads(again.stdout)["harness"]
+        assert labels == {11: "codex", 12: "codex", 13: "grok"}
+        # The health advice names the `comm` command too.
+        advice = json.loads(cli(root, "comm", "health", "--json", anchor=21).stdout)["advice"]
+        assert "`comm join`" in " ".join(advice) and "wise_comm_" not in " ".join(advice)
         # A session that opted out, and a child of the workflow engine, do not join by hand.
         for extra in ({"WISE_COMM": "off"}, {"WISE_STEP_TOKEN": "t"}):
             refused = cli(root, "comm", "join", "--name", "three", anchor=3, **extra)

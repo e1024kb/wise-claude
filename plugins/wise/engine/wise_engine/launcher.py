@@ -15,6 +15,8 @@ def validate_root(root: str | Path) -> Path:
     path = Path(root).expanduser().absolute()
     try:
         manifest = json.loads((path / ".claude-plugin/plugin.json").read_text())
+        if not isinstance(manifest, dict):
+            raise ValueError("the plugin manifest is not an object")
         if manifest.get("name") != "wise" or not (path / "engine/engine.sh").is_file():
             raise ValueError("not a Wise installation")
     except (OSError, ValueError) as error:
