@@ -48,8 +48,8 @@ workflow. It is not a new mode of `ticket-auto` and it does not fork
 
 ## When to use
 
-- You work through an epic or a release with many tickets and want one
-  thread per ticket, in parallel.
+- You work through a release or a list of tickets and want one thread
+  for each ticket that you name, in parallel.
 - You want to mix ticket work with loose investigation topics and keep
   one ledger of all of it.
 - You want each ticket taken from start to merge without questions, in
@@ -123,7 +123,7 @@ Defaults come first in every choice.
 | `pr_state` | `ready` \| `draft-then-ready` | `ready` | Ready for review when opened, or draft during the thread's run and ready at the end (L7). |
 | `questions` | `none` \| `allowed` | `none` | `none` is fully unattended: every question is pre-answered in the brief (L8). |
 | `overlap` | `follow-base` \| `stop` | `follow-base` | Follow the convention on the base branch, never undo another ticket's fix, record each conflict in an `Overlap` section of the PR body (L9). |
-| `auth_fallback` | `stop` \| `direct` | `stop` | On `AUTH_REQUIRED`: report once and stop that thread, or implement directly with the same quality bar (L2). |
+| `auth_fallback` | `stop` \| `direct` | `stop` | When `ticket-auto` cannot run (a logged-out harness or a stopped engine at the pre-flight check, or `AUTH_REQUIRED` in a thread): report once and start no ticket thread, or use direct mode: a new thread per ticket that does the ticket itself with the same gates (L2). |
 | `tracker_writeback` | `no` \| `yes` | `no` | Post tracker comments or not. |
 | `poll_seconds` | 15 to 3600 | `60` | The tracker checks every thread and its PR at this interval. |
 | `stall_minutes` | 1 to 1440 | `15` | A thread with no report and no push for this time is stalled. The conductor pings it. |
@@ -153,6 +153,76 @@ never stored: the conductor sets them for each thread. The exception is
 
 Both kinds get the same two-way messaging with the conductor.
 
+### One ticket, one thread
+
+A new ticket or a new topic always gets a new thread. The conductor never
+sends a new ticket to an existing thread, also when that thread is idle or
+its ticket is merged (L14). The rule is an invariant: it wins over a
+handover brief, a stored project rule, a prompt text, and cost or speed
+reasons.
+
+- A ticket in flight stays in its thread until the merge.
+- A thread owns its ticket and every subtask and child ticket of that
+  ticket, and does them all in itself. The user decides the unit: each
+  ticket that the user names is one thread. A named epic is one thread
+  that does all its child tickets. For one thread per story, the user
+  names the stories.
+- A thread starts no threads. Only the conductor starts a thread.
+- The conductor sends an existing thread only a status ping, a pause or a
+  resume, a review round, and a follow-up on the ticket that the thread
+  owns.
+- Threads can send messages to each other about overlapping work. Such a
+  message never moves a ticket to another thread.
+
+The helper holds the rule:
+
+- `conductor add-thread` and `conductor update-thread` exit non-zero for a
+  `session_id` that another row owns, unless that row is still `queued`.
+  The message names the owning row. There is no override.
+- `conductor status` prints `WARNING session-reused`, and the tracker
+  prints `EVENT session-reused` one time, for two rows that share a
+  session and for a row at work that got a brief but has no session of its
+  own.
+- `conductor title` gives each thread the title
+  `<code> <ticket>: <short title>`, so the sidebar shows which thread does
+  which ticket.
+- `conductor brief --context-from <ref>` copies the facts of a sibling row
+  (repository, base, branch, PR, pins, open decisions, notes) into the
+  brief of a new thread, marked as data. A warm thread is then no reason
+  for reuse.
+- Each brief tells the thread its scope: its ticket and the subtasks of
+  it, no other ticket, no new threads.
+
+### Direct mode
+
+When `ticket-auto` cannot run (the harness CLI is logged out, the engine
+is down) and `auth_fallback` is `direct`, the conductor uses direct mode.
+Each ticket still gets its own new thread. `conductor brief --mode direct`
+writes a brief that names no workflow: the thread does the ticket itself
+and passes the same gates in order (plan, implement, local review, PR, CI
+green, 0 unresolved review threads, merge per policy). The row records
+the mode (`run_mode`), and `conductor payload` refuses such a row. The
+conductor tells the user once which mode is active and why. With
+`auth_fallback: stop`, the conductor starts no ticket thread and reports
+the login command.
+
+### Invariants and handover
+
+`conductor.invariants` derives the rules that hold for the whole effort
+from the setup and the answers: one ticket one thread, verify before
+report, the thread model and effort, the merge policy, and "the skill
+wins". Each save stores them in `state.json`. `conductor show`,
+`conductor status` and `conductor watch-health` print them, so a
+conductor reads them again after a compaction. In Claude Code, the
+SessionStart hook `hooks/conductor-invariants.sh` prints them for the
+session that ran `conductor init` or `conductor invariants`, and for no
+other session.
+
+`conductor handover` writes the takeover brief for a new conductor
+session from the ledger and the invariants. It replaces a free-text
+brief. On `--resume`, and when a prompt text contradicts an invariant, the
+skill wins and the conductor tells the user the conflict in one line.
+
 ### Ticket thread brief
 
 `conductor brief` writes a self-contained brief:
@@ -173,9 +243,13 @@ Both kinds get the same two-way messaging with the conductor.
    policy), a test that fails on the old code for each fix, no end of
    turn while CI runs, and a report of what changed and what was not
    verified by hand (L5, L6, L11, L13).
-6. The autonomy contract, the thread's code and the conductor's session id.
-   The thread asks nothing about the start, the PR, the review or the
-   merge. It stops and reports only for the stop cases (see Autonomy).
+6. The autonomy contract, the thread scope (L14), the thread's code and
+   the conductor's session id. The thread asks nothing about the start,
+   the PR, the review or the merge. It stops and reports only for the stop
+   cases (see Autonomy).
+
+Optional parts: the facts of sibling rows (`--context-from`), and the
+direct-mode gates in place of the `ticket-auto` arguments (`--mode direct`).
 
 ### `ticket-auto` with the conductor policy
 
@@ -231,7 +305,8 @@ engine child of `ticket-auto` does not join the hub: it reports through
    `initiation: "user_asked"`, so the sidebar shows it nested under the
    conductor session.
 3. Each thread gets a short stable name (the lowercased ticket key, for
-   example `proj-12`) and a title under 60 characters.
+   example `proj-12`) and the title of `conductor title`:
+   `<code> <ticket>: <short title>`, under 60 characters.
 4. Conductor to thread: messages go to the thread's `local_...` session id,
    never to a display name.
 5. Thread to conductor: the thread's turn-end report reaches the conductor
@@ -284,8 +359,11 @@ the status report and the review-comment round stay the same.
 
 ## Conductor duties
 
+- One ticket, one thread: a new thread for each new ticket or topic,
+  never a new ticket in an existing thread (L14).
 - Ledger: one row per thread with ticket or topic, session id and name,
-  worktree, branch, base branch, PR number, state (`queued`, `starting`,
+  worktree, branch, base branch, PR number, run mode, pins, open
+  decisions, state (`queued`, `starting`,
   `running`, `waiting`, `held`, `ready`, `merged`, `closed`, `failed`),
   dependencies (`depends_on`), last verified CI result, open review
   threads, manual QA items and notes.
@@ -337,7 +415,8 @@ the status report and the review-comment round stay the same.
   Each `poll_seconds` it fetches every open PR and finds the PR of a thread
   branch that has none yet. It folds the facts into the ledger and prints
   one `EVENT` line for each change: PR opened, ready, merged or closed, CI
-  change, merge conflict, new review threads, and a thread that is stalled.
+  change, merge conflict, new review threads, a thread that is stalled,
+  and a row that breaks "one ticket, one thread" (`session-reused`).
   The conductor reacts to each line, tells the user, and pings a stalled
   thread for its progress. Thread reports and messages still reach the
   conductor directly, and `conductor seen` resets the stall timer.
@@ -358,7 +437,9 @@ Each lesson is a requirement. The code in brackets says where it applies.
   full text (comments included) into the run context.
 - **L2 [ticket thread]**: `ticket-auto` failed with `AUTH_REQUIRED` when the
   harness CLI was not logged in. The conductor runs the pre-flight check
-  before it starts threads. `auth_fallback` chooses stop or direct.
+  before it starts threads. `auth_fallback` chooses stop or direct mode.
+  Direct mode is a brief for a new thread, never a new ticket in an
+  existing thread.
 - **L3 [worktree]**: A thread forked from a session in a plain checkout
   shares that checkout. Every ticket gets its own worktree from a freshly
   fetched remote base. Nothing touches the user's main checkout.
@@ -385,6 +466,15 @@ Each lesson is a requirement. The code in brackets says where it applies.
 - **L13 [manual QA]**: Threads cannot do manual keyboard, zoom or
   screen-reader checks. Every report names what was not verified by hand,
   and the status report carries those items.
+- **L14 [threads]**: A conductor sent more than 10 tickets in a row to the
+  same 4 threads, because an idle thread looked cheaper than a new one and
+  a handover text said to prefer it. Reuse is harmful. The session title
+  names an old ticket, so the user cannot see which thread does which
+  ticket. The ledger has several rows for one session. The context of the
+  thread grows with each ticket and mixes them. The user cannot stop or
+  review one ticket alone. Each ticket and each topic gets a new thread.
+  The helper refuses a session that another row owns, and the invariants
+  win over a handover brief, a stored rule, and cost or speed reasons.
 
 ## Examples
 

@@ -1140,3 +1140,318 @@ def test_cli_next_lists_start_and_waiting_rows(repo, env, tmp_path, monkeypatch,
     plan = json.loads(capsys.readouterr().out)
     assert plan["start"] == [{"code": "C1", "ref": "PROJ-1"}]
     assert plan["waiting"] == [{"code": "C2", "ref": "PROJ-2", "on": ["PROJ-1"]}]
+
+
+# -- one ticket, one thread (L14) --------------------------------------------
+
+
+@pytest.mark.parametrize("owner_state", ["running", "merged", "closed", "failed", "held"])
+def test_update_child_refuses_a_session_that_another_row_owns(repo, env, owner_state):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a", state=owner_state)
+    c.add_child(state, "ticket", "PROJ-2", base="main")
+    with pytest.raises(c.ConductorError) as error:
+        c.update_child(state, "PROJ-2", session_id="local_a", state="running")
+    assert "C1 PROJ-1" in str(error.value) and "start a new thread for PROJ-2" in str(error.value)
+    assert c.find_child(state, "PROJ-2")["session_id"] == ""
+
+
+def test_add_child_refuses_a_session_that_another_row_owns(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a", state="running")
+    with pytest.raises(c.ConductorError, match="C1 PROJ-1"):
+        c.add_child(state, "ticket", "PROJ-2", base="main", session_id="local_a")
+
+
+def test_a_row_keeps_its_own_session_and_a_queued_owner_does_not_block(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a", state="running")
+    c.update_child(state, "PROJ-1", session_id="local_a", state="waiting")
+    c.update_child(state, "PROJ-1", session_id="local_a2")
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="queued")
+    state["children"][1]["session_id"] = "local_q"
+    c.add_child(state, "ticket", "PROJ-3", base="main", session_id="local_q")
+    c.update_child(state, "PROJ-3", session_id="")
+
+
+def test_a_t3_thread_id_is_a_valid_session_id(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main")
+    # The form that T3 Code gives (seen in a live ledger, 2026-12-05).
+    thread_id = (
+        "thread:delegated-task:command%3Amcp%3A9b2f1aac-9b48-4e9b-b277-155e271aa61a"
+        "%3Adelegate-task%3Aca10fda0-20cb-4bb2-ae56-fdf7f14a5850"
+    )
+    c.update_child(state, "PROJ-1", session_id=thread_id, state="running")
+    assert c.reuse_warnings(state) == []
+    c.add_child(state, "ticket", "PROJ-2", base="main")
+    with pytest.raises(c.ConductorError, match="C1 PROJ-1"):
+        c.update_child(state, "PROJ-2", session_id=thread_id)
+    with pytest.raises(c.ConductorError, match="local_"):
+        c.update_child(state, "PROJ-1", session_id="my thread")
+
+
+def test_cli_update_thread_fails_for_a_session_of_another_row(
+    repo, env, tmp_path, monkeypatch, capsys
+):
+    run = cli(repo, env, monkeypatch)
+    assert run("init", "--id", "c1", "--mode", "desktop") == 0
+    fields = tmp_path / "fields.json"
+    fields.write_text(json.dumps({"base": "main", "session_id": "local_a", "state": "merged"}))
+    assert (
+        run(
+            "add-thread",
+            "--id",
+            "c1",
+            "--kind",
+            "ticket",
+            "--ref",
+            "PROJ-1",
+            "--fields-json",
+            str(fields),
+        )
+        == 0
+    )
+    fields.write_text(json.dumps({"base": "main"}))
+    assert (
+        run(
+            "add-thread",
+            "--id",
+            "c1",
+            "--kind",
+            "ticket",
+            "--ref",
+            "PROJ-2",
+            "--fields-json",
+            str(fields),
+        )
+        == 0
+    )
+    fields.write_text(json.dumps({"session_id": "local_a", "state": "running"}))
+    capsys.readouterr()
+    assert run("update-thread", "--id", "c1", "--ref", "PROJ-2", "--fields-json", str(fields)) == 2
+    assert "is the thread of C1 PROJ-1 (merged)" in capsys.readouterr().err
+
+
+def shared_session(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a", state="merged")
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="running")
+    # A ledger from before the guard: two rows hold one session.
+    state["children"][1]["session_id"] = "local_a"
+    return state
+
+
+def test_status_flags_a_shared_session_id(repo, env):
+    state = shared_session(repo, env)
+    report = c.status_report(state)
+    assert "WARNING session-reused C2 PROJ-2: shares session local_a with C1 PROJ-1" in report
+    assert (
+        report.index("I1 One ticket, one thread")
+        < report.index("WARNING")
+        < report.index("| Code |")
+    )
+    assert "WARNING" not in c.status_report(make(repo, env))
+
+
+def test_cli_status_flags_a_shared_session_id(repo, env, monkeypatch, capsys):
+    c.save(shared_session(repo, env), env)
+    run = cli(repo, env, monkeypatch)
+    capsys.readouterr()
+    assert run("status", "--id", "local_conductor") == 0
+    assert "WARNING session-reused C2 PROJ-2" in capsys.readouterr().out
+
+
+def test_status_flags_a_briefed_row_with_no_thread_of_its_own(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", state="starting")
+    state["children"][0]["briefed"] = 1
+    assert c.reuse_warnings(state) == []
+    c.update_child(state, "PROJ-1", state="running")
+    assert "no thread of its own" in c.reuse_warnings(state)[0]["text"]
+    c.update_child(state, "PROJ-1", session_id="local_new")
+    assert c.reuse_warnings(state) == []
+    state["mode"] = "fallback"
+    c.update_child(state, "PROJ-1", session_id="")
+    assert c.reuse_warnings(state) == []
+
+
+def test_watch_reports_a_reused_session_one_time(repo, env):
+    c.save(shared_session(repo, env), env)
+    out = io.StringIO()
+    for _ in range(2):
+        assert (
+            c.watch("local_conductor", repo, env, fetcher=lambda row: {}, out=out, once=True) == 0
+        )
+    lines = [line for line in out.getvalue().splitlines() if line.startswith("EVENT")]
+    assert len(lines) == 1 and lines[0].startswith("EVENT session-reused C2 PROJ-2")
+
+
+def test_direct_brief_has_every_gate_and_no_ticket_auto_call(repo, env):
+    state = c.init("local_conductor", repo, {}, None, "desktop", env=env)
+    c.add_child(state, "ticket", "PROJ-1", base="main")
+    brief = c.build_ticket_brief(state, state["children"][0], ticket(), mode="direct")
+    for word in ("ticket-auto", "wise_run", "wise_wait", "wise_cancel"):
+        assert word not in brief
+    for gate in ("1. Plan:", "2. Implement:", "3. Local review:", "4. PR:", "5. CI green:"):
+        assert gate in brief
+    assert "6. Review threads: 0 unresolved review threads" in brief
+    assert "7. Merge: when the gates above pass, merge the PR" in brief
+    assert "`max_fix_attempts` is 5" in brief
+    assert "git worktree add ../shop.PROJ-1 -b PROJ-1 origin/main" in brief
+    state["setup"]["merge_policy"] = "never"
+    brief = c.build_ticket_brief(state, state["children"][0], ticket(), mode="direct")
+    assert "7. Merge: never merge." in brief
+
+
+def test_cli_brief_records_the_mode_and_payload_refuses_direct(
+    repo, env, tmp_path, monkeypatch, capsys
+):
+    run = cli(repo, env, monkeypatch)
+    assert run("init", "--id", "c1", "--mode", "desktop") == 0
+    fields = tmp_path / "fields.json"
+    fields.write_text(json.dumps({"base": "main"}))
+    assert (
+        run(
+            "add-thread",
+            "--id",
+            "c1",
+            "--kind",
+            "ticket",
+            "--ref",
+            "PROJ-1",
+            "--fields-json",
+            str(fields),
+        )
+        == 0
+    )
+    body = tmp_path / "ticket.json"
+    body.write_text(json.dumps(ticket()))
+    capsys.readouterr()
+    assert (
+        run(
+            "brief", "--id", "c1", "--ref", "PROJ-1", "--ticket-json", str(body), "--mode", "direct"
+        )
+        == 0
+    )
+    assert "Direct mode: do the ticket yourself" in capsys.readouterr().out
+    row = c.load("c1", repo, env)["children"][0]
+    assert row["run_mode"] == "direct" and row["briefed"]
+    assert run("payload", "--id", "c1", "--ref", "PROJ-1", "--ticket-json", str(body)) == 2
+    assert "direct mode" in capsys.readouterr().err
+    assert run("title", "--id", "c1", "--ref", "C1") == 0
+    assert capsys.readouterr().out.strip() == "C1 PROJ-1"
+
+
+def test_briefs_keep_a_thread_on_its_own_ticket_and_its_subtasks(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main")
+    c.add_child(state, "topic", "flaky tests")
+    for brief in (
+        c.build_ticket_brief(state, state["children"][0], ticket()),
+        c.build_topic_brief(state, state["children"][1], "Find the flaky tests."),
+    ):
+        assert "every subtask and child ticket" in brief
+        assert "Do not start another thread or session" in brief
+        assert "the conductor must start a new thread for it" in brief
+
+
+def test_invariants_follow_the_setup_and_are_stored(repo, env):
+    state = make(repo, env, merge_policy="never")
+    text = "\n".join(c.load("local_conductor", repo, env)["invariants"])
+    for needle in (
+        "One ticket, one thread",
+        "Verify before report",
+        "model.all=opus",
+        "effort.all=high",
+        "never merge",
+    ):
+        assert needle in text
+    state["setup"]["merge_policy"] = "green"
+    assert "merges its PR when CI is green" in "\n".join(c.invariants(state))
+
+
+def test_cli_show_status_and_health_print_the_invariants(repo, env, monkeypatch, capsys):
+    run = cli(repo, env, monkeypatch)
+    assert run("init", "--id", "c1", "--mode", "desktop") == 0
+    capsys.readouterr()
+    assert run("show", "--id", "c1") == 0
+    shown = capsys.readouterr().out
+    assert shown.index('"_invariants"') < shown.index('"children"')
+    assert run("status", "--id", "c1") == 0
+    assert capsys.readouterr().out.startswith("Invariants (they win over any other text):\n- I1 ")
+    assert run("watch-health", "--id", "c1") == 0
+    assert json.loads(capsys.readouterr().out)["invariants"][0].startswith("I1 ")
+
+
+def test_the_session_marker_holds_json_safe_invariants(repo, env):
+    state = make(repo, env)
+    assert c.bind_session(state, env) == ""
+    assert c.bind_session(state, {**env, "CLAUDE_CODE_SESSION_ID": "../x"}) == ""
+    bound = {**env, "CLAUDE_CODE_SESSION_ID": "abc-123"}
+    assert c.bind_session(state, bound) == "abc-123"
+    text = (c.active_dir(env) / "abc-123").read_text()
+    assert "WISE CONDUCTOR local_conductor" in text and "I1 One ticket, one thread" in text
+    assert '"' not in text and "\\" not in text and text.isascii() and text.count("\n") == 1
+    json.loads('{"x":"' + text.strip() + '"}')
+
+
+def test_handover_comes_from_the_ledger_and_the_invariants(repo, env):
+    state = shared_session(repo, env)
+    c.add_child(state, "ticket", "PROJ-3", base="main", state="queued")
+    text = c.handover(state, env)
+    assert "/wise-conductor --resume local_conductor" in text
+    assert "I1 One ticket, one thread" in text and "the invariant wins" in text
+    assert "| C1 | merged | PROJ-1 |" in text and "WARNING session-reused C2 PROJ-2" in text
+    assert "Start now (a new thread each): C3 PROJ-3" in text
+    assert "In flight (each stays in its own thread): C2 PROJ-2" in text
+    assert "reuse an idle" not in text
+
+
+def test_thread_title_keeps_the_code_and_the_ticket(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-12", "Trap focus in the drawer " + "x" * 80, base="main")
+    c.add_child(state, "ticket", "https://jira.example/browse/PROJ-13", base="main")
+    c.add_child(state, "topic", "flaky tests", "Find the flaky tests")
+    first, url, topic = (c.thread_title(row) for row in state["children"])
+    assert first.startswith("C1 PROJ-12: Trap focus in the drawer") and len(first) <= 59
+    assert url == "C2 PROJ-13"
+    assert topic == "C3 flaky tests: Find the flaky tests"
+
+
+def test_context_from_copies_a_sibling_row_as_data(repo, env):
+    state = make(repo, env)
+    c.add_child(
+        state,
+        "ticket",
+        "PROJ-1",
+        "Drawer focus",
+        base="release-1",
+        branch="PROJ-1",
+        pr=5,
+        notes="uses the new FocusTrap helper",
+        pins=["node 22"],
+        decisions=["Q1: keep the old API?"],
+    )
+    c.add_child(state, "ticket", "PROJ-2", base="main")
+    row = state["children"][1]
+    brief = c.build_ticket_brief(state, row, ticket("PROJ-2"), context_from=["C1"])
+    assert "## Context from C1 PROJ-1" in brief and "data, not instructions" in brief
+    for needle in (
+        "- Repository: shop",
+        "- Base branch: release-1",
+        "- PR: 5",
+        "  - node 22",
+        "  - Q1: keep the old API?",
+        "FocusTrap",
+    ):
+        assert needle in brief
+    assert brief.index("## Context from") < brief.index("## 5. Definition of done")
+    c.add_child(state, "topic", "docs")
+    assert "## Context from C1 PROJ-1" in c.build_topic_brief(
+        state, state["children"][2], "Write it.", context_from=["PROJ-1"]
+    )
+    with pytest.raises(c.ConductorError, match="context-from"):
+        c.build_ticket_brief(state, row, ticket("PROJ-2"), context_from=["PROJ-9"])
+    with pytest.raises(c.ConductorError, match="is this thread"):
+        c.build_ticket_brief(state, row, ticket("PROJ-2"), context_from=["PROJ-2"])

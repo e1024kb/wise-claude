@@ -154,6 +154,13 @@ Current actions (all standalone):
   `conductor next`), with no questions. The opt-in `never` policy passes
   `merge_policy: never` and `pr_draft: yes` as settled decisions, and the
   `ticket` units pipeline then ends at `ready` instead of merging.
+  One ticket, one thread: a new ticket or topic always gets a new thread,
+  a thread owns its ticket and its subtasks and starts no threads, and the
+  helper refuses a `session_id` that another row owns. The invariants
+  (`conductor.invariants`) are stored in the state, printed by
+  `show` / `status` / `watch-health` / `handover`, and win over a handover
+  brief or a stored rule. `brief --mode direct` is the path when
+  `ticket-auto` cannot run.
 - `/wise-supervise` — attach a watchdog / supervisor loop to a running
   team of background agents and keep them on task: probe each member,
   nudge the idle-but-unfinished or off-goal ones, escalate the
@@ -234,9 +241,10 @@ plugins/wise/
 │   │   ├── phases/                 # unit pipeline phases (claim, worktree, model phases, push, pr, ...)
 │   │   └── prompts/units/          # the model-phase prompt templates + schemas
 │   └── tests/                      # pytest suite; just check includes Ruff and mypy
-├── hooks/                          # the three sanctioned hooks (see CONTRIBUTING §2.4)
-│   ├── hooks.json                  # auto-discovered; registers the three hooks
+├── hooks/                          # the four sanctioned hooks (see CONTRIBUTING §2.4)
+│   ├── hooks.json                  # auto-discovered; registers the four hooks
 │   ├── comm.sh                     # Wise messaging push path (off by default: one file test in bash, then exit; stdlib-only hookcli.py; exit 0)
+│   ├── conductor-invariants.sh     # SessionStart → the invariants of a conductor session (bash only; one directory test, then exit; keyed by session id; WISE_CONDUCTOR_HOOK=off opts out)
 │   ├── session-end-ingest.sh       # SessionEnd → insights.py ingest (stdlib-only, exit 0, no LLM)
 │   └── session-start-style.sh      # SessionStart/SubagentStart → fixed ASD-STE100 context (bash only, exit 0, WISE_STE=off opts out)
 ├── output-styles/
@@ -344,11 +352,13 @@ addressable as `subagent_type: wise:<name>`. It is a deliberate part of
 the plugin's design (Claude children spawned by the workflow engine
 delegate to it); adding or editing a role follows the procedure in
 `AGENTS.md`. A
-`hooks/` directory IS present, holding **three** sanctioned hooks — the
+`hooks/` directory IS present, holding **four** sanctioned hooks — the
 SessionEnd insights-ingest hook (`hooks/session-end-ingest.sh`), the
 SessionStart / SubagentStart writing-style hook
-(`hooks/session-start-style.sh`) and the Wise messaging hook
-(`hooks/comm.sh`, off by default), all registered in `hooks/hooks.json`.
+(`hooks/session-start-style.sh`), the Wise messaging hook
+(`hooks/comm.sh`, off by default) and the SessionStart conductor hook
+(`hooks/conductor-invariants.sh`, output only for a conductor session),
+all registered in `hooks/hooks.json`.
 They are the documented exceptions to the no-hooks default; their
 rationale and hard constraints live in `CONTRIBUTING.md`
 [§2.4](../../CONTRIBUTING.md#24-hooks). No other hook may be added
@@ -439,8 +449,11 @@ one-liners below are the rule, not the argument for it.
   (f) the **conductor store** under
   `~/.local/share/wise/conductor/<cwd-slug>/`: one
   `<conductor-id>/state.json` per conductor (setup, `ticket-auto`
-  answers, ledger) and `project.json` (per-project rules), written by
-  `wise-helpers.py conductor` through `wise_data_root()`.
+  answers, ledger, invariants) and `project.json` (per-project rules),
+  written by `wise-helpers.py conductor` through `wise_data_root()`. Its
+  sibling `~/.local/share/wise/conductor/active/<session-id>` holds the
+  invariant text that `hooks/conductor-invariants.sh` prints for that
+  conductor session.
   (g) the **message hub store** under `~/.local/share/wise/hub/`
   (`hub.db`, `settings.json`, the `enabled` marker), with the socket,
   lock and log of `wise-hubd` beside the engine daemon's. Written only
