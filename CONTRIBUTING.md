@@ -310,10 +310,10 @@ functionality.
 The default remains **no hooks** — a plugin behind explicit slash commands
 should not also run implicit per-session code. Adding a hook is a deliberate
 decision that must be argued in the PR, not slipped in. This section IS the
-"discussion" the §2 bullet requires; it records the three sanctioned hooks and
+"discussion" the §2 bullet requires; it records the four sanctioned hooks and
 the bar any future one must clear.
 
-`wise` ships three hooks:
+`wise` ships four hooks:
 
 - **SessionEnd → `hooks/session-end-ingest.sh`.** On session end it reads the
   `transcript_path` from the hook's stdin payload and hands that single file to
@@ -384,6 +384,29 @@ The messaging hook meets the bar this way:
   it denies those tools only inside a subagent.
 - **Opt-out per session.** `WISE_COMM=off`. A child of the workflow engine
   (`WISE_STEP_TOKEN`) never joins.
+
+- **SessionStart → `hooks/conductor-invariants.sh`.** It gives a
+  `/wise-conductor` session its invariants again (one ticket one thread,
+  verify before report, the thread model and effort, the merge policy). A
+  conductor lives for days and through many compactions. After a
+  compaction it had its rules only from its own summary, and it then broke
+  them. Only a start hook can put text into a session at that moment.
+
+The conductor hook meets the bar this way:
+
+- **One directory test.** While `<data root>/conductor/active/` is absent
+  (no conductor ever ran on this machine), the script drains stdin and
+  exits in bash.
+- **No LLM, no network, no Python.** It reads the `session_id` of the
+  payload with `sed` and prints one small file.
+- **Only the conductor session.** The file name is the session id of the
+  session that ran `conductor init` or `conductor invariants`. A thread of
+  the conductor, and each other session, gets no output.
+- **Fixed, safe text.** The helper writes the file as plain ASCII with no
+  double quote and no backslash. The hook refuses any other content. Files
+  older than 30 days are removed on the next write.
+- **Opt-out.** `WISE_CONDUCTOR_HOOK=off` (also `0`, `false`, `no`).
+- **Always exits 0**, has a 5-second timeout, and is Bash 3.2 compatible.
 
 Any other `SessionStart` hook remains disallowed without the same argument:
 start hooks tax every session.

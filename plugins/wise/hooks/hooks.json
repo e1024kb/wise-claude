@@ -1,5 +1,5 @@
 {
-  "description": "wise hooks. SessionEnd: ingest the finished session transcript into the local insights ledger (no LLM, no network, never blocks exit). SessionStart and SubagentStart: add the short ASD-STE100 writing-style rule to the context (fixed text, no network, opt out with WISE_STE=off). Wise messaging (comm.sh, off by default: one file test in bash, then exit): SessionStart, UserPromptSubmit, PostToolBatch and Stop give the session the messages that other sessions sent through the local hub; SessionEnd and StopFailure update presence; SubagentStart and PreToolUse keep the communicator in the main session; an asyncRewake Stop hook wakes an idle session only when the user set wake. Standard library only, local unix socket, no network. See CONTRIBUTING.md §2.4 (Hooks).",
+  "description": "wise hooks. SessionEnd: ingest the finished session transcript into the local insights ledger (no LLM, no network, never blocks exit). SessionStart and SubagentStart: add the short ASD-STE100 writing-style rule to the context (fixed text, no network, opt out with WISE_STE=off). SessionStart also gives a conductor session its invariants again (conductor-invariants.sh: one directory test in bash, then exit; bash only; prints the file that the conductor helper wrote for this session id, so no other session gets it; opt out with WISE_CONDUCTOR_HOOK=off). Wise messaging (comm.sh, off by default: one file test in bash, then exit): SessionStart, UserPromptSubmit, PostToolBatch and Stop give the session the messages that other sessions sent through the local hub; SessionEnd and StopFailure update presence; SubagentStart and PreToolUse keep the communicator in the main session; an asyncRewake Stop hook wakes an idle session only when the user set wake. Standard library only, local unix socket, no network. See CONTRIBUTING.md §2.4 (Hooks).",
   "hooks": {
     "SessionEnd": [
       {
@@ -35,6 +35,15 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/comm.sh\" SessionStart",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/conductor-invariants.sh\" SessionStart",
             "timeout": 5
           }
         ]
