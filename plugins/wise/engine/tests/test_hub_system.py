@@ -1128,6 +1128,36 @@ async def test_command_line_controls(root):
             assert done["state"] == "dead", order
             noted = cli(root, "comm", "trace", owed, anchor=1).stdout
             assert re.search(r"<(wise-message-[0-9a-f]{8})>bad</\1>", noted)
+        # A hint names the `comm` command, because a command line caller has no MCP tool.
+        ask = ("comm", "request", "--to", "session/two", "--body", "ping", "--wait", "0")
+        asked = json.loads(cli(root, *ask, "--json", anchor=1).stdout)["message_id"]
+        hint = json.loads(cli(root, "comm", "read", "--json", anchor=2).stdout)["messages"][0]
+        assert f"`comm reply {asked} --body <text>`" in hint["next"]
+        assert "wise_comm_" not in hint["next"]
+        cli(root, "comm", "reply", asked, "--body", "pong", anchor=2)
+        more = json.loads(
+            cli(root, "comm", "request", "--id", asked, "--wait", "0", "--json", anchor=1).stdout
+        )
+        assert more["request"] == "answered" and "pong" in more["reply"]["body"]
+        # The default host of the launcher does not name the harness of a command line caller.
+        labels = {}
+        for anchor, extra in (
+            (11, {"WISE_HOST": "claude", "WISE_HOST_DEFAULTED": "1"}),
+            (12, {"WISE_HOST": "codex"}),
+            (13, {"WISE_HOST": "claude", "WISE_HOST_DEFAULTED": "1", "_flag": "grok"}),
+        ):
+            flag = ("--harness", extra.pop("_flag")) if "_flag" in extra else ()
+            peers = cli(root, "comm", "peers", *flag, "--json", anchor=anchor, **extra)
+            labels[anchor] = json.loads(peers.stdout)["self"]["harness"]
+        assert labels == {11: "shell", 12: "codex", 13: "grok"}
+        # A name replaces the `shell` label of an earlier call. It replaces no other label.
+        for anchor, name in ((11, "codex"), (12, "grok")):
+            again = cli(root, "comm", "join", "--harness", name, "--json", anchor=anchor)
+            labels[anchor] = json.loads(again.stdout)["harness"]
+        assert labels == {11: "codex", 12: "codex", 13: "grok"}
+        # The health advice names the `comm` command too.
+        advice = json.loads(cli(root, "comm", "health", "--json", anchor=21).stdout)["advice"]
+        assert "`comm join`" in " ".join(advice) and "wise_comm_" not in " ".join(advice)
         # A session that opted out, and a child of the workflow engine, do not join by hand.
         for extra in ({"WISE_COMM": "off"}, {"WISE_STEP_TOKEN": "t"}):
             refused = cli(root, "comm", "join", "--name", "three", anchor=3, **extra)
@@ -1313,3 +1343,39 @@ async def test_a_cancelled_wait_leaves_no_event(monkeypatch):
         assert service._events == {}
     finally:
         release.set()
+
+
+def test_the_owner_process_names_the_harness(monkeypatch):
+    from wise_engine.hub import server
+    from wise_engine.hub.core import Identity
+
+    programs = {7: "/opt/homebrew/bin/codex", 8: "agy", 9: "node", 10: "Claude"}
+    monkeypatch.setattr(
+        procinfo,
+        "proc_info",
+        lambda pid: procinfo.ProcInfo(pid, 1, "s", programs[pid]) if pid in programs else None,
+    )
+    names = {pid: server.harness_of(Identity(pid, "s", "cli")) for pid in (7, 8, 9, 10, 11)}
+    assert names == {7: "codex", 8: "antigravity", 9: None, 10: "claude", 11: None}
+    # A process id that another program took later does not name the harness.
+    assert server.harness_of(Identity(7, "other start", "cli")) is None
+    assert server.harness_of(Identity(7, "test", "cli")) is None
+
+
+def test_command_line_hints_name_the_comm_command():
+    from wise_engine.hub.cli import cli_words
+
+    hint = (
+        'Call wise_comm_claim(message_id="m1") first, then wise_comm_reply(message_id="m1", '
+        "body=...). wise_comm_publish does not answer it."
+    )
+    assert cli_words({"next": hint, "body": "run wise_comm_ack"}) == {
+        "next": "Call `comm claim m1` first, then `comm reply m1 --body <text>`. "
+        "`comm publish` does not answer it.",
+        "body": "run wise_comm_ack",
+    }
+    assert cli_words(["wise_comm_read(include_open=true) lists them"]) == [
+        "`comm read --open` lists them"
+    ]
+    assert cli_words('wise_comm_read(message_id="m2")') == "`comm read --id m2`"
+    assert cli_words("call wise_comm_join") == "call `comm join`"

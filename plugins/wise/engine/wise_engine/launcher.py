@@ -15,6 +15,8 @@ def validate_root(root: str | Path) -> Path:
     path = Path(root).expanduser().absolute()
     try:
         manifest = json.loads((path / ".claude-plugin/plugin.json").read_text())
+        if not isinstance(manifest, dict):
+            raise ValueError("the plugin manifest is not an object")
         if manifest.get("name") != "wise" or not (path / "engine/engine.sh").is_file():
             raise ValueError("not a Wise installation")
     except (OSError, ValueError) as error:
@@ -46,7 +48,42 @@ def resolve_root(registry: dict[str, Any], host: str | None = None) -> Path:
             raise LaunchError(
                 "Active Wise install metadata changed; refresh with /wise-init"
             ) from error
-    return validate_root(binding["plugin_root"])
+    try:
+        return validate_root(binding["plugin_root"])
+    except LaunchError:
+        newer = newest_sibling(binding["plugin_root"])
+        if newer is None:
+            raise
+        return newer
+
+
+def version_key(name: str) -> tuple[int, ...] | None:
+    parts = name.split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def newest_sibling(root: str | Path) -> Path | None:
+    """Find the install that replaced a pinned version folder in a plugin cache.
+
+    A harness that keeps one folder for each version (`.../wise/<x.y.z>`) deletes the old
+    folder at an upgrade. The newest valid version folder beside it is then the install.
+    """
+    path = Path(root).expanduser().absolute()
+    if version_key(path.name) is None or path.exists():
+        return None
+    try:
+        names = [entry.name for entry in path.parent.iterdir() if entry.is_dir()]
+    except OSError:
+        return None
+    versions = [(key, name) for name in names if (key := version_key(name)) is not None]
+    for _, name in sorted(versions, reverse=True):
+        try:
+            return validate_root(path.parent / name)
+        except LaunchError:
+            continue
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,7 +99,12 @@ def main(argv: list[str] | None = None) -> int:
         override = os.environ.get("WISE_PLUGIN_ROOT")
         data = json.loads(registry.read_text()) if registry.exists() else {}
         root = validate_root(override) if override else resolve_root(data, host)
-        host = host or data.get("default_host")
+        # A marker from a parent launcher does not apply to a host that is named here.
+        os.environ.pop("WISE_HOST_DEFAULTED", None)
+        if not host:
+            # No harness named itself. A command line caller is then not the default host.
+            host = data.get("default_host")
+            os.environ["WISE_HOST_DEFAULTED"] = "1"
         if host:
             os.environ["WISE_HOST"] = host
         binding = data.get("hosts", {}).get(host, {})

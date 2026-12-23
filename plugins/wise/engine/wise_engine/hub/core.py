@@ -569,7 +569,10 @@ class Hub:
                     "session_id=COALESCE(?,session_id), hooks=MAX(hooks,?), "
                     "anchor_pid=COALESCE(?,anchor_pid), anchor_start=COALESCE(?,anchor_start), "
                     "permission_mode=COALESCE(?,permission_mode), last_seen=?, "
-                    "harness=CASE WHEN harness IN ('unknown','expected') THEN ? ELSE harness END, "
+                    # `shell` is the label of a command line caller that named no harness.
+                    # A later call that names one replaces it.
+                    "harness=CASE WHEN harness IN ('unknown','expected') "
+                    "OR (harness='shell' AND ? NOT IN ('unknown','shell')) THEN ? ELSE harness END, "
                     "cwd=CASE WHEN role='expected' THEN ? ELSE cwd END, "
                     "project=CASE WHEN role='expected' THEN ? ELSE project END, "
                     "role=CASE WHEN role='expected' THEN 'session' ELSE role END WHERE id=?",
@@ -581,6 +584,7 @@ class Hub:
                         identity.anchor_start,
                         permission_mode,
                         now,
+                        harness,
                         harness,
                         cwd,
                         project_of(cwd),
@@ -833,7 +837,11 @@ class Hub:
         return self.presence(row) in ("idle", "busy")
 
     def _pick_member(self, key: str, exclude: set[str]) -> str | None:
-        """Round robin: prefer an idle member, then the member with the fewest open deliveries."""
+        """Round robin among the healthy members with the fewest open deliveries.
+
+        Presence does not rank a member. A harness with hooks shows `busy` for its whole turn
+        and a harness without hooks always shows `idle`, so `idle` does not mean free.
+        """
         members = self.db.execute(
             "SELECT e.* FROM subscriptions s JOIN endpoints e ON e.id=s.endpoint_id "
             "WHERE s.channel=? AND s.mode='member' AND e.state='live' ORDER BY s.created_at, e.id",
@@ -843,13 +851,14 @@ class Hub:
         if not healthy:
             return None
 
-        def rank(row: sqlite3.Row) -> tuple[int, int]:
-            open_count = self.db.execute(
-                "SELECT COUNT(*) FROM deliveries WHERE receiver_id=? AND observed=0 "
-                "AND state IN ('stored','delivered','claimed')",
-                (row["id"],),
-            ).fetchone()[0]
-            return (0 if self.presence(row) == "idle" else 1, open_count)
+        def rank(row: sqlite3.Row) -> int:
+            return int(
+                self.db.execute(
+                    "SELECT COUNT(*) FROM deliveries WHERE receiver_id=? AND observed=0 "
+                    "AND state IN ('stored','delivered','claimed')",
+                    (row["id"],),
+                ).fetchone()[0]
+            )
 
         best = min(rank(row) for row in healthy)
         candidates = [row["id"] for row in healthy if rank(row) == best]
@@ -1649,11 +1658,12 @@ class Hub:
 
     # ----- status ----------------------------------------------------------
 
-    def _status(self, message_id: str) -> dict[str, Any]:
+    def _status(self, message_id: str, observed_rows: bool = False) -> dict[str, Any]:
         message = self.db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
         if message is None:
             raise HubError("UNKNOWN_MESSAGE", "no message has this id")
         receivers = []
+        observed: list[dict[str, Any]] = []
         observers = 0
         for delivery in self.db.execute(
             "SELECT d.*, e.name AS receiver_name FROM deliveries d LEFT JOIN endpoints e "
@@ -1662,6 +1672,7 @@ class Hub:
         ):
             if delivery["observed"]:
                 observers += 1
+                observed.append({"name": delivery["receiver_name"], "state": delivery["state"]})
                 continue
             entry: dict[str, Any] = {
                 "name": delivery["receiver_name"],
@@ -1691,6 +1702,8 @@ class Hub:
         }
         if observers:
             result["observers"] = observers
+            if observed_rows:
+                result["observed"] = observed
         if message["expects_reply"]:
             result["request"] = message["request_state"]
             reply = self.db.execute(
@@ -1761,7 +1774,7 @@ class Hub:
         return row["request_state"] if row else None
 
     def trace(self, message_id: str) -> dict[str, Any]:
-        result = self._status(message_id)
+        result = self._status(message_id, observed_rows=True)
         result["audit"] = [
             {"at": row["at"], "kind": row["kind"], **json.loads(row["detail"])}
             for row in self.db.execute(

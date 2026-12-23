@@ -362,6 +362,32 @@ def test_group_round_robin(world):
     assert next_job["receivers"][0]["name"] == "w2"
 
 
+def test_group_gives_a_busy_member_its_turn(world):
+    boss, w1, w2 = (world.session(name) for name in ("boss", "w1", "w2"))
+    for worker in (w1, w2):
+        world.hub.subscribe(worker, "group/pool")
+    # A harness with hooks shows `busy` for its whole turn. It still gets its share.
+    world.hub.touch(w1, busy=True)
+    picked = [
+        world.hub.publish(boss, to="group/pool", body=f"job {n}", ack_mode="processed")[
+            "receivers"
+        ][0]["name"]
+        for n in range(4)
+    ]
+    assert sorted(picked) == ["w1", "w1", "w2", "w2"]
+
+
+def test_trace_lists_each_observer(world):
+    lead, x, y = (world.session(name) for name in ("lead", "x", "y"))
+    world.hub.subscribe(lead, "topic/watch", "observe")
+    world.hub.subscribe(y, "topic/watch")
+    sent = world.hub.publish(x, to="topic/watch", body="note")
+    assert "observed" not in world.hub.status(x, sent["message_id"])
+    assert world.hub.trace(sent["message_id"])["observed"] == [{"name": "lead", "state": "stored"}]
+    world.hub.fetch(lead)
+    assert world.hub.trace(sent["message_id"])["observed"][0]["state"] == "processed"
+
+
 def test_group_reassigns_and_the_first_member_cannot_ack(world):
     boss, w1, w2 = (world.session(name) for name in ("boss", "w1", "w2"))
     world.hub.subscribe(w1, "group/g")

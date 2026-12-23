@@ -53,6 +53,14 @@ WRAPPER_RE = re.compile(
 INIT_RE = re.compile(
     r"(launchd|systemd|init|tini|dumb-init|docker-init|s6-svscan|runit|catatonit)$"
 )
+# The program name of each harness. The hub reads it from the owner process of a connection.
+HARNESS_PROGRAMS = {
+    "claude": "claude",
+    "codex": "codex",
+    "grok": "grok",
+    "agy": "antigravity",
+    "antigravity": "antigravity",
+}
 MUTATING_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolBatch", "Stop")
 
 
@@ -81,6 +89,16 @@ def anchor_of(pid: int | None) -> tuple[int | None, str | None]:
             return info.pid, info.start
     top = chain[-1]
     return top.pid, top.start
+
+
+def harness_of(identity: Identity) -> str | None:
+    """Name the harness from the program of the owner process, when the hub knows the program."""
+    if identity.anchor_pid is None or identity.anchor_start in (None, "test"):
+        return None
+    info = procinfo.proc_info(identity.anchor_pid)
+    if info is None or info.start != identity.anchor_start:
+        return None
+    return HARNESS_PROGRAMS.get(Path(info.comm).name.lower())
 
 
 @dataclass
@@ -199,6 +217,10 @@ class HubService:
             peer.session_id = params["session_id"]
         return peer
 
+    def _harness(self, peer: Peer, params: dict[str, Any], default: str) -> str:
+        """Name the harness of a caller: its owner process first, then what the call says."""
+        return harness_of(peer.identity) or str(params.get("harness") or default)
+
     def _endpoint(self, params: dict[str, Any], ctx: CallContext, create: bool = True) -> str:
         """Return the endpoint of the caller. A session that never joined gets one."""
         peer = self._greet(params, ctx)
@@ -211,7 +233,7 @@ class HubService:
             peer.endpoint = self.hub.open_session(
                 peer.identity,
                 cwd=str(params.get("cwd") or os.getcwd()),
-                harness=str(params.get("harness") or "unknown"),
+                harness=self._harness(peer, params, "unknown"),
                 session_id=peer.session_id,
             )["endpoint_id"]
         try:
@@ -314,7 +336,7 @@ class HubService:
         result = self.hub.open_session(
             peer.identity,
             cwd=str(params.get("cwd") or os.getcwd()),
-            harness=str(params.get("harness") or "unknown"),
+            harness=self._harness(peer, params, "unknown"),
             session_id=peer.session_id,
             name=params.get("name"),
             parent_token=params.get("parent_token"),
@@ -543,7 +565,7 @@ class HubService:
             opened = self.hub.open_session(
                 peer.identity,
                 cwd=cwd,
-                harness=str(params.get("harness") or "claude"),
+                harness=self._harness(peer, params, "claude"),
                 session_id=peer.session_id,
                 hooks=True,
                 permission_mode=params.get("permission_mode"),
@@ -573,7 +595,7 @@ class HubService:
             endpoint = self.hub.open_session(
                 peer.identity,
                 cwd=cwd,
-                harness=str(params.get("harness") or "claude"),
+                harness=self._harness(peer, params, "claude"),
                 session_id=peer.session_id,
                 hooks=True,
                 permission_mode=params.get("permission_mode"),
