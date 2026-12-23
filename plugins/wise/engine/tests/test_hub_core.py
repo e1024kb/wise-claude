@@ -103,7 +103,8 @@ def test_a_resumed_session_takes_back_its_endpoint(world):
     world.hub.publish(child, to="@parent", body="before")
     world.dead.add(old_pid)
 
-    back = resume(world, 700, hooks=True)
+    # Some harnesses name the start of a resumed session `startup`, so `fresh` changes nothing.
+    back = resume(world, 700, hooks=True, fresh=True)
     assert back["endpoint_id"] == parent and back["name"] == "boss" and back["created"] is False
     assert world.hub.resolve(Identity(700, "s", "mcp"), "sid") == parent
     assert world.hub.resolve(Identity(old_pid, "s", "mcp"), "sid") is None
@@ -122,10 +123,9 @@ def test_a_resumed_session_takes_back_its_endpoint(world):
 def test_a_resume_does_not_take_the_endpoint_of_a_session_that_runs(world):
     parent = world.session("boss", session_id="sid")
     assert resume(world, 700)["endpoint_id"] != parent
-    # Another project, a new session and a caller with a used endpoint get no endpoint back.
+    # Another project and a caller with a used endpoint get no endpoint back.
     world.dead.add(world.pid)
     assert resume(world, 701, project="other")["endpoint_id"] != parent
-    assert resume(world, 702, fresh=True)["endpoint_id"] != parent
     used = world.session("used")
     world.hub.publish(used, to="session/boss", body="x")
     again = world.hub.open_session(

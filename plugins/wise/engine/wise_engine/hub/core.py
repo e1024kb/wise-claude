@@ -589,7 +589,7 @@ class Hub:
                 ).fetchone()["session_id"]
                 if known is not None and known != session_id:
                     endpoint_id = None
-            if session_id and not fresh and token_row is None:
+            if session_id and token_row is None:
                 earlier = self._earlier_endpoint(identity, session_id, cwd, endpoint_id)
                 if earlier is not None:
                     if endpoint_id is not None:

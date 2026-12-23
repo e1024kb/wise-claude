@@ -727,7 +727,9 @@ such a process. It defends a session against text from another session.
   that endpoint is dead, the project is the same, and the caller has no
   endpoint that sent or received a message. The caller then continues that
   session (a resume). A process of the user that knows the id of an ended
-  session can thus continue it. The hub shows no session id to a session.
+  session can thus continue it, with the parent and the children of that
+  session. The hub shows no session id to a session. The transcript files
+  of a harness on the disk of the user can show one.
   When one process runs more than one session, the hub asks for
   the session id (`SESSION_ID_NEEDED`), and that id selects the session.
   The hub cannot tell the sessions of one process apart in another way.
