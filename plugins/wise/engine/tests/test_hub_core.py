@@ -240,6 +240,44 @@ def test_two_processes_of_one_thread_do_not_hide_the_endpoint_with_the_parent(wo
     assert (again["endpoint_id"], again["parent"]) == (child["endpoint_id"], "boss")
 
 
+def test_two_threads_of_one_host_process_get_two_endpoints(world):
+    parent = world.session("boss")
+    cwd = str(world.root / "proj")
+    shared = Identity(800, "s", "mcp")
+    first = world.hub.open_session(
+        shared,
+        cwd=cwd,
+        session_id="t3:one",
+        parent_token=world.hub.spawn_token(parent, "kid-one")["token"],
+    )
+    second = world.hub.open_session(
+        shared,
+        cwd=cwd,
+        session_id="t3:two",
+        parent_token=world.hub.spawn_token(parent, "kid-two")["token"],
+    )
+    assert (first["name"], second["name"]) == ("kid-one", "kid-two")
+    assert first["endpoint_id"] != second["endpoint_id"]
+    assert world.hub.resolve(shared, "t3:one") == first["endpoint_id"]
+    assert world.hub.resolve(shared, "t3:two") == second["endpoint_id"]
+    assert world.hub.resolve(shared, "t3:three") is None
+    assert world.hub.resolve(shared) is None and world.hub.ambiguous(shared)
+    assert not world.hub.ambiguous(shared, "t3:three")
+    # A session with an id of the harness in the same process is not the new thread.
+    world.hub.open_session(shared, cwd=cwd, session_id="harness-1", fresh=True)
+    assert world.hub.resolve(shared, "t3:three") is None
+    assert world.hub.resolve(shared, "t3:one") == first["endpoint_id"]
+
+
+def test_a_thread_id_does_not_select_one_of_two_harness_sessions(world):
+    shared = Identity(801, "s", "mcp")
+    cwd = str(world.root / "proj")
+    world.hub.open_session(shared, cwd=cwd, session_id="harness-1")
+    world.hub.open_session(shared, cwd=cwd, session_id="harness-2", fresh=True)
+    assert world.hub.resolve(shared, "t3:one") is None
+    assert world.hub.ambiguous(shared, "t3:one")
+
+
 def test_host_session_id_reads_the_thread_id():
     from wise_engine.hub import host_id, host_session_id
 

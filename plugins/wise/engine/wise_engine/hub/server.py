@@ -247,7 +247,7 @@ class HubService:
 
     def _one_session(self, peer: Peer) -> None:
         """Refuse a caller that can be one of several sessions. A new endpoint would be a third."""
-        if self.hub.ambiguous(peer.identity) and not self.hub.resolve(
+        if self.hub.ambiguous(peer.identity, peer.session_id) and not self.hub.resolve(
             peer.identity, peer.session_id
         ):
             raise HubError(SESSION_ID_NEEDED, SESSION_ID_TEXT)
@@ -530,7 +530,7 @@ class HubService:
         if endpoint is None:
             advice.append(
                 SESSION_ID_TEXT
-                if self.hub.ambiguous(peer.identity)
+                if self.hub.ambiguous(peer.identity, peer.session_id)
                 else "This session has no endpoint yet. Call wise_comm_join."
             )
         else:

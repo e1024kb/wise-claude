@@ -486,6 +486,11 @@ class Hub:
             for row in rows:
                 if row["session_id"] == session_id:
                     return str(row["id"])
+            if host_id(session_id) and any(host_id(row["session_id"]) for row in rows):
+                # One process of a host can run more than one thread. An endpoint with
+                # the id of another thread belongs to that thread. The caller is then a
+                # new thread, thus no other endpoint of the process is its endpoint.
+                return None
         return str(rows[0]["id"]) if len(rows) == 1 else None
 
     def _unused(self, endpoint_id: str) -> bool:
@@ -570,14 +575,20 @@ class Hub:
             return str(row["id"])
         return None
 
-    def ambiguous(self, identity: Identity) -> bool:
-        """True when more than one session runs below the anchor process of a connection."""
-        count = self.db.execute(
-            "SELECT COUNT(*) FROM endpoints WHERE anchor_pid=? AND anchor_start=? "
+    def ambiguous(self, identity: Identity, session_id: str | None = None) -> bool:
+        """True when more than one session runs below the anchor process of a connection.
+
+        A caller with an id of the host is a thread of that host. The endpoints of the
+        other threads are not its endpoints, thus they do not count.
+        """
+        rows = self.db.execute(
+            "SELECT session_id FROM endpoints WHERE anchor_pid=? AND anchor_start=? "
             "AND state IN ('live','tombstone')",
             (identity.anchor_pid, identity.anchor_start),
-        ).fetchone()[0]
-        return bool(count > 1)
+        ).fetchall()
+        if host_id(session_id):
+            rows = [row for row in rows if not host_id(row["session_id"])]
+        return len(rows) > 1
 
     def open_session(
         self,
