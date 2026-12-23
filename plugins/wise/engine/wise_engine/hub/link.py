@@ -12,7 +12,7 @@ from typing import Any
 from ..client import Client, ConnectError
 from ..protocol import RPC_CLIENT_DISCONNECTED
 from ..rpc import RpcError, domain_code
-from . import SESSION_ID_NEEDED
+from . import SESSION_ID_NEEDED, host_session_id
 from .client import call_confirmed, ensure_hub
 from .settings import enabled_marker
 
@@ -46,6 +46,9 @@ class HubLink:
             "cwd": os.getcwd(),
             "harness": env.get("WISE_HOST") or "unknown",
         }
+        session = host_session_id(env)
+        if session:
+            self.base["session_id"] = session
 
     def enabled(self) -> bool:
         """Messaging is on, and this process is not a child that the workflow engine started."""

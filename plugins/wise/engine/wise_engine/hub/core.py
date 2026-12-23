@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from . import host_id
 from .clock import Clock
 from .render import INTRO, OWED_COMMAND, OWED_REPLY, need_text, render_event, render_item
 from .settings import DEFAULTS
@@ -490,7 +491,9 @@ class Hub:
     def _unused(self, endpoint_id: str) -> bool:
         """True for an endpoint that a tool process made a moment ago and that did nothing."""
         row = self.db.execute("SELECT * FROM endpoints WHERE id=?", (endpoint_id,)).fetchone()
-        if row is None or row["session_id"] is not None or row["parent_id"] is not None:
+        if row is None or row["parent_id"] is not None:
+            return False
+        if row["session_id"] is not None and not host_id(row["session_id"]):
             return False
         if self.clock.now() - row["joined_at"] > NEW_SESSION_GRACE_S:
             return False
@@ -587,7 +590,7 @@ class Hub:
                 known = db.execute(
                     "SELECT session_id FROM endpoints WHERE id=?", (endpoint_id,)
                 ).fetchone()["session_id"]
-                if known is not None and known != session_id:
+                if known is not None and known != session_id and not host_id(known):
                     endpoint_id = None
             if session_id and token_row is None:
                 earlier = self._earlier_endpoint(identity, session_id, cwd, endpoint_id)
@@ -595,6 +598,9 @@ class Hub:
                     if endpoint_id is not None:
                         self._drop_unused(endpoint_id)
                     endpoint_id = earlier
+                    if harness not in ("unknown", "shell"):
+                        # The host can continue a session in another harness.
+                        db.execute("UPDATE endpoints SET harness=? WHERE id=?", (harness, earlier))
             if endpoint_id is None and token_row is not None:
                 endpoint_id = str(token_row["endpoint_id"])
             created = endpoint_id is None
@@ -632,6 +638,9 @@ class Hub:
                     reserved_id = [str(token_row["endpoint_id"])] if token_row is not None else []
                     self._check_name(name, endpoint_id, *reserved_id)
                     final_name = name
+                if host_id(session_id) and row["session_id"] and not host_id(row["session_id"]):
+                    # The id of the harness stays. The id of the host does not replace it.
+                    session_id = None
                 db.execute(
                     "UPDATE endpoints SET name=?, state='live', tombstone_at=NULL, "
                     "session_id=COALESCE(?,session_id), hooks=MAX(hooks,?), "

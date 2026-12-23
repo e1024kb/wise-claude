@@ -1358,6 +1358,35 @@ async def test_a_cancelled_wait_leaves_no_event(monkeypatch):
         release.set()
 
 
+async def test_the_thread_id_of_the_host_keeps_the_endpoint_of_a_new_process(root):
+    """A harness without a session id keeps its name when the host starts a new process."""
+    from wise_engine.version import plugin_version
+
+    (await ensure_hub(**options_for(root, version=plugin_version()))).close()
+    assert cli(root, "comm", "on").returncode == 0
+    thread = {"T3CODE_THREAD_ID": "thread-1"}
+    try:
+        assert cli(root, "comm", "join", "--name", "boss", anchor=1).returncode == 0
+        token = json.loads(cli(root, "comm", "invite", "kid", "--json", anchor=1).stdout)["token"]
+        join = ("comm", "join", "--parent-token", token, "--json")
+        assert json.loads(cli(root, *join, anchor=2, **thread).stdout)["name"] == "kid"
+        assert cli(root, "comm", "subscribe", "topic/news", anchor=2, **thread).returncode == 0
+        # A test owner process is never alive for the hub, thus process 2 is dead here.
+        again = json.loads(cli(root, "comm", "peers", "--json", anchor=3, **thread).stdout)["self"]
+        assert (again["name"], again["parent"]) == ("kid", "boss")
+        assert [item["channel"] for item in again["subscriptions"]] == ["topic/news"]
+        sent = cli(root, "comm", "publish", "--to", "@parent", "--body", "x", anchor=3, **thread)
+        assert sent.returncode == 0
+        other = {"T3CODE_THREAD_ID": "thread-2"}
+        fresh = json.loads(cli(root, "comm", "peers", "--json", anchor=4, **other).stdout)["self"]
+        assert fresh["name"] != "kid" and "parent" not in fresh
+        # An id that the caller gives wins over the id of the host.
+        named = ("comm", "peers", "--json", "--session", "own-id")
+        assert json.loads(cli(root, *named, anchor=5, **thread).stdout)["self"]["name"] != "kid"
+    finally:
+        cli(root, "comm", "off")
+
+
 def test_the_owner_process_names_the_harness(monkeypatch):
     from wise_engine.hub import server
     from wise_engine.hub.core import Identity

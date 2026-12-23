@@ -11,6 +11,7 @@ from typing import Any
 from ..client import ConnectError
 from ..daemon import parse_daemon_args, path_opts_from
 from ..rpc import RpcError, domain_code
+from . import host_session_id
 from .client import call_confirmed, connect_hub, ensure_hub, stop_hub
 from .render import PEER_KEYS, frame
 from .settings import DEFAULTS, hub_dir, read_settings, write_settings
@@ -215,8 +216,9 @@ async def comm_command(argv: list[str], io: Any) -> int:
         base["harness"] = text("harness") or named or "shell"
         if str(env.get("WISE_HUB_TEST_ANCHOR", "")).isdigit():
             base["test_anchor"] = int(env["WISE_HUB_TEST_ANCHOR"])
-        if text("session"):
-            base["session_id"] = text("session")
+        session = text("session") or host_session_id(env)
+        if session:
+            base["session_id"] = session
         if sub in ("status", "health", "log", "trace", "purge"):
             try:
                 client = await connect_hub(**paths)
