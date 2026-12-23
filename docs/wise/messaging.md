@@ -737,6 +737,9 @@ such a process. It defends a session against text from another session.
   to this id. The id of the harness wins: an id of the host never replaces
   it. A process below the session has the same environment. It can
   continue the session only after the owner process is dead.
+  More than one endpoint can have one id of the host. An endpoint with a
+  live owner process stays with that process. Of the other endpoints, the
+  one with a parent or a child is taken first, then the newest one.
   When one process runs more than one session, the hub asks for
   the session id (`SESSION_ID_NEEDED`), and that id selects the session.
   The hub cannot tell the sessions of one process apart in another way.

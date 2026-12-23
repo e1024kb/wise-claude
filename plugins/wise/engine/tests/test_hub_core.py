@@ -220,6 +220,26 @@ def test_a_session_with_only_the_id_of_the_host_takes_back_its_endpoint(world):
     world.hub.publish(parent, to="session/kid", body="go", type="command")
 
 
+def test_two_processes_of_one_thread_do_not_hide_the_endpoint_with_the_parent(world):
+    parent = world.session("boss")
+    token = world.hub.spawn_token(parent, "kid")["token"]
+    cwd = str(world.root / "proj")
+    child = world.hub.open_session(
+        Identity(800, "s", "mcp"), cwd=cwd, session_id="t3:th", parent_token=token
+    )
+    world.clock.advance(5)
+    other = world.hub.open_session(Identity(801, "s", "cli"), cwd=cwd, session_id="t3:th")
+    assert other["endpoint_id"] != child["endpoint_id"]
+    # The other process runs: the new process still gets the endpoint of the dead one.
+    world.dead.add(800)
+    back = world.hub.open_session(Identity(802, "s", "cli"), cwd=cwd, session_id="t3:th")
+    assert (back["endpoint_id"], back["name"]) == (child["endpoint_id"], "kid")
+    # Both are dead: the endpoint with the parent wins over the newer blank endpoint.
+    world.dead.update({801, 802})
+    again = world.hub.open_session(Identity(803, "s", "cli"), cwd=cwd, session_id="t3:th")
+    assert (again["endpoint_id"], again["parent"]) == (child["endpoint_id"], "boss")
+
+
 def test_host_session_id_reads_the_thread_id():
     from wise_engine.hub import host_id, host_session_id
 

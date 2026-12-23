@@ -508,6 +508,15 @@ class Hub:
                 return False
         return True
 
+    def _linked(self, row: sqlite3.Row) -> bool:
+        """True for an endpoint that has a parent or a child."""
+        if row["parent_id"] is not None:
+            return True
+        child = self.db.execute(
+            "SELECT 1 FROM endpoints WHERE parent_id=? LIMIT 1", (row["id"],)
+        ).fetchone()
+        return child is not None
+
     def _drop_unused(self, endpoint_id: str) -> None:
         self.db.execute("DELETE FROM events WHERE endpoint_id=?", (endpoint_id,))
         self.db.execute("DELETE FROM endpoints WHERE id=?", (endpoint_id,))
@@ -529,15 +538,24 @@ class Hub:
         if current is not None and not self._unused(current):
             return None
         project = project_of(cwd)
-        for row in self.db.execute(
-            "SELECT * FROM endpoints WHERE session_id=? AND project=? AND role!='expected' "
-            "AND anchor_pid IS NOT NULL ORDER BY last_seen DESC",
-            (session_id, project),
-        ).fetchall():
-            if row["id"] == current:
-                continue
-            if self._process_alive(row["anchor_pid"], row["anchor_start"]):
-                return None
+        rows = [
+            row
+            for row in self.db.execute(
+                "SELECT * FROM endpoints WHERE session_id=? AND project=? AND role!='expected' "
+                "AND anchor_pid IS NOT NULL ORDER BY last_seen DESC",
+                (session_id, project),
+            ).fetchall()
+            if row["id"] != current
+        ]
+        alive = [row for row in rows if self._process_alive(row["anchor_pid"], row["anchor_start"])]
+        if host_id(session_id):
+            # More than one process below a thread can have the id of the host. A process
+            # that runs keeps its endpoint. The endpoint with a parent or a child comes first.
+            rows = [row for row in rows if row not in alive]
+            rows.sort(key=self._linked, reverse=True)
+        elif alive:
+            return None
+        for row in rows[:1]:
             if row["state"] == "gone":
                 # The name can belong to another session now. The links to the parent and
                 # to the children stay. The subscriptions and the open messages are lost.

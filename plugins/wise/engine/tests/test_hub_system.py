@@ -1063,6 +1063,27 @@ async def test_link_follows_a_resync(cluster):
         await link.close()
 
 
+async def test_the_link_of_a_tool_process_sends_the_thread_id_of_the_host(cluster):
+    """The tool process of a harness without a session id keeps its endpoint in a new process."""
+    alpha = await mcp_of(cluster, 7)
+    await alpha.call("join", name="boss", cwd=str(Path(cluster.root) / "proj"))
+    token = (await alpha.call("spawn_token", name="kid"))["token"]
+    env = {**cluster.options.get("env", env_for(cluster.root)), "T3CODE_THREAD_ID": "thread-9"}
+    names = []
+    for anchor in (80, 81):
+        link = HubLink({**cluster.options, "env": env})
+        assert link.base["session_id"] == "t3:thread-9"
+        link.base.update(test_anchor=anchor, cwd=str(Path(cluster.root) / "proj"))
+        try:
+            if anchor == 80:
+                await link.call("join", {"parent_token": token})
+            own = (await link.call("peers"))["self"]
+            names.append((own["name"], own.get("parent")))
+        finally:
+            await link.close()
+    assert names == [("kid", "boss"), ("kid", "boss")]
+
+
 async def test_two_sessions_of_one_process_need_the_session_id(cluster):
     for session_id in ("s1", "s2"):
         side = await mcp_of(cluster, 7)
