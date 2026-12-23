@@ -52,6 +52,13 @@ init setup to review and repair those cases. Recheck init after refresh and
 reconnect session tools if the selected installation changed. Symlink bindings follow the
 selected symlink, without scanning other caches.
 
+A pinned binding to a version folder (`.../wise/<x.y.z>`) can outlive that folder:
+a harness that keeps one folder for each version deletes the old one at an upgrade.
+The launcher then uses the newest valid version folder beside the missing one, so
+the `wise-engine` server still starts before the first refresh. It reads only that
+one parent folder. The next `refresh-host` writes the new path to the binding. When
+no version folder is valid, the launch fails with the repair message.
+
 A Claude binding is a `source` binding. It names the entry in
 `installed_plugins.json` (`$CLAUDE_CONFIG_DIR/plugins` or `~/.claude/plugins`)
 that installs Wise, so the launcher reads the active `installPath` at each launch.

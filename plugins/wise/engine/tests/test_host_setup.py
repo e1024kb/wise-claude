@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import os
 import stat
 import subprocess
@@ -629,3 +630,44 @@ def test_old_session_project_entry_cannot_replace_active_user_source(tmp_path: P
     with pytest.raises(SetupError, match="not the active install"):
         plan_setup(plugin_root=old, host="claude", home=home)
     assert not refresh_existing(plugin_root=new, host="claude", home=home)["refreshed"]
+
+
+def test_launcher_follows_a_version_folder_that_an_upgrade_replaced(tmp_path: Path) -> None:
+    cache = tmp_path / "cache/wise"
+    old = installation(cache / "5.14.0", "5.14.0")
+    registry = {"hosts": {"codex": {"plugin_root": str(old)}}}
+    assert resolve_root(registry, "codex") == old
+    shutil.rmtree(old)
+    with pytest.raises(LaunchError, match="refresh"):
+        resolve_root(registry, "codex")
+    installation(cache / "9.0.0", "9.0.0")
+    newest = installation(cache / "10.0.0", "10.0.0")
+    (cache / "11.0.0").mkdir()
+    (cache / "notes").mkdir()
+    assert resolve_root(registry, "codex") == newest
+    # A folder that is not a version folder has no replacement.
+    plain = {"hosts": {"codex": {"plugin_root": str(tmp_path / "cache/gone")}}}
+    with pytest.raises(LaunchError, match="refresh"):
+        resolve_root(plain, "codex")
+
+
+def test_launcher_marks_a_host_that_no_harness_named(tmp_path: Path) -> None:
+    root = installation(tmp_path / "cache/1")
+    (root / "engine/engine.sh").write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$WISE_HOST:${WISE_HOST_DEFAULTED:-named}"\n'
+    )
+    home = tmp_path / "home"
+    apply_plan(plan_setup(plugin_root=root, host="codex", home=home))
+    launcher = location(home) / "bin/wise-engine"
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "WISE_PYTHON": sys.executable}
+
+    def host(*argv: str, **extra: str) -> str:
+        result = subprocess.run(
+            [str(launcher), *argv, "comm"], env={**env, **extra}, capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    assert host() == "codex:1"
+    assert host("--wise-host", "codex") == "codex:named"
+    assert host(WISE_HOST="codex") == "codex:named"

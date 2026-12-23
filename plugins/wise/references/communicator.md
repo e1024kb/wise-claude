@@ -35,7 +35,7 @@ Do not turn it on yourself. Tell the user the command: `/wise-communicator on`.
 | `@parent` | The session that invited you. |
 | `@children` | Each session that you invited. |
 | `topic/<path>` | Each member of the topic, in this project. |
-| `group/<name>` | One member of the group, in turn (round robin), in this project. |
+| `group/<name>` | One member of the group, in this project: the member with the fewest open messages, then in turn (round robin). |
 | `global/<path>` | Each member of the channel, in all projects on this machine. |
 
 A subscriber of `topic/a` gets a read-only copy of each message to
@@ -68,6 +68,8 @@ A subscriber of `topic/a` gets a read-only copy of each message to
 
 A session without these tools uses the same calls from a shell:
 `bash "$HOME/.local/share/wise/bin/wise-engine" comm help`.
+Add `--harness <name>` to the `join` call (`codex`, `grok`, `antigravity`),
+so that the other sessions see which harness you are.
 
 ## Send
 

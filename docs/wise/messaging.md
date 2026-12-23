@@ -203,7 +203,14 @@ reach the hub exits with no output, and skips hub calls for 30 s.
 
 The command line has the same verbs under `wise-engine comm`. An agent with
 a shell uses it when the tools are not available. While messaging is off,
-a tool returns `PAUSED`.
+a tool returns `PAUSED`. Each hint in a command line result names the
+`comm` command, not the tool.
+
+The hub names the harness of an endpoint from the program of the owner
+process (`claude`, `codex`, `grok`, `agy`). When the hub does not know the
+program, it uses the name that the caller gives: the host of the tool
+process, or the `--harness <name>` option of the command line. A command
+line caller that gives no name shows as `shell`.
 
 ## 5. The hub
 
@@ -234,7 +241,7 @@ days.
 | `@parent` | The session that invited the sender. |
 | `@children` | Each session that the sender invited. |
 | `topic/<path>` | Each member of the topic, in the project of the sender. |
-| `group/<name>` | One member of the group, in turn (round robin), in the project of the sender. |
+| `group/<name>` | One member of the group, in the project of the sender: the member with the fewest open deliveries, then in turn (round robin). |
 | `global/<path>` | Each member of the channel, in all projects on the machine. |
 
 - Scope. A project is the git root of the directory of a session. Topics
@@ -533,7 +540,7 @@ flowchart LR
   PUB["Publisher: sends messages 1, 2, 3 to group/reviewers"]
   subgraph G["Hub: group/reviewers"]
     direction TB
-    PTR["Pointer: moves to the next member for each message, skips members that are not idle or busy"]
+    PTR["Pointer: moves to the next member for each message, skips members that are not idle or busy, prefers the fewest open deliveries"]
   end
   R1["reviewer-1 (idle, no open delivery): gets 1 and 3"]
   R2["reviewer-2 (unreachable): skipped, gets nothing until it returns"]
@@ -549,8 +556,11 @@ in the hub store, so all publishers see the same rotation. In this example
 the two healthy members are equal, so the pointer alone picks the member.
 
 - Member order is the order in which the members joined the group.
-- The hub prefers an `idle` member, then the member with the fewest open
-  deliveries. Among equal members, the pointer picks the next one in turn.
+- The hub prefers the member with the fewest open deliveries. Among equal
+  members, the pointer picks the next one in turn.
+- Presence does not rank a healthy member. A harness with hooks shows
+  `busy` for its whole turn, and a harness without hooks always shows
+  `idle`. Thus `idle` does not mean that a member is free.
 - The sender is never the receiver of its own group message.
 - The pointer changes in the same store transaction as the delivery.
 
@@ -746,7 +756,7 @@ such a process. It defends a session against text from another session.
   send secrets or personal data.
 - S12. User control. Messaging is off until the user turns it on.
   `comm log` and `comm trace` show who sent what to whom and each state
-  change. With `show`, each session shows each message in its chat.
+  change. `comm trace` also lists each observer of a message. With `show`, each session shows each message in its chat.
 
 ## 15. Settings
 
@@ -775,6 +785,8 @@ The installed launcher is `$HOME/.local/share/wise/bin/wise-engine`.
 wise-engine comm on | off | set <key> <true|false> | settings
 wise-engine comm status | health | log [--follow] | trace <message-id> | purge
 wise-engine comm join | peers | publish | request | read | claim | ack | reply | subscribe | invite
+wise-engine comm request --id <message-id> [--wait <s>]
+wise-engine comm <command> --harness <name>
 wise-engine hub serve | start | stop | status
 ```
 
