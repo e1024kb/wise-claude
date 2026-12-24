@@ -19,8 +19,11 @@ PLUGIN_ROOT = SCRIPT_DIR.parent
 LEGACY_PATH = PLUGIN_ROOT / ".wise-init-registry.yaml"
 HOST = os.environ.get("WISE_HOST", "")
 CONFIG = None
-REGISTRY_PATH = Path.home() / ".local/share/wise/init" / f"{HOST}.json"
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(ENGINE_ROOT))
+from wise_engine.paths import home_root  # noqa: E402  (standard library only)
+
+REGISTRY_PATH = home_root(Path.home()) / "init" / f"{HOST}.json"
 REGISTRY_VERSION = 3
 REQUIRED_DEPS_FAST_PATH = ("python", "engine")
 
@@ -288,7 +291,7 @@ def main(argv: list[str]) -> int:
         print(f"init-registry: select --host or WISE_HOST explicitly{hint}", file=sys.stderr)
         return 2
     HOST, CONFIG = args.host, args.config
-    REGISTRY_PATH = Path.home() / ".local/share/wise/init" / f"{HOST}.json"
+    REGISTRY_PATH = home_root(Path.home()) / "init" / f"{HOST}.json"
     if args.command == "write":
         return cmd_write(args.payload) if args.payload is not None else 1
     return {

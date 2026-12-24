@@ -79,13 +79,13 @@ def stale_installation(
     workflows. Fail open when the selection cannot be determined.
     """
     from .launcher import LaunchError, resolve_root
-    from .paths import PLUGIN_ROOT
+    from .paths import PLUGIN_ROOT, home_root
 
     env = os.environ if env is None else env
     host = env.get("WISE_HOST")
     if not host or env.get("WISE_PLUGIN_ROOT"):
         return None
-    registry = (home or Path.home()) / ".local/share/wise/installations.json"
+    registry = home_root(home or Path.home()) / "installations.json"
     running = (plugin_root or PLUGIN_ROOT).resolve()
     try:
         active = resolve_root(json.loads(registry.read_text()), host).resolve()

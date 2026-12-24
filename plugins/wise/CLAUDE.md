@@ -247,8 +247,8 @@ plugins/wise/
 │   └── tests/                      # pytest suite; just check includes Ruff and mypy
 ├── hooks/                          # the four sanctioned hooks (see CONTRIBUTING §2.4)
 │   ├── hooks.json                  # auto-discovered; registers the four hooks
-│   ├── comm.sh                     # Wise messaging push path (off by default: one file test in bash, then exit; stdlib-only hookcli.py; exit 0)
-│   ├── conductor-invariants.sh     # SessionStart → the invariants of a conductor session (bash only; one directory test, then exit; keyed by session id; WISE_CONDUCTOR_HOOK=off opts out)
+│   ├── comm.sh                     # Wise messaging push path (off by default: the root pointer test and one file test in bash, then exit; stdlib-only hookcli.py; exit 0)
+│   ├── conductor-invariants.sh     # SessionStart → the invariants of a conductor session (bash only; the root pointer test and one directory test, then exit; keyed by session id; WISE_CONDUCTOR_HOOK=off opts out)
 │   ├── session-end-ingest.sh       # SessionEnd → insights.py ingest (stdlib-only, exit 0, no LLM)
 │   └── session-start-style.sh      # SessionStart/SubagentStart → fixed ASD-STE100 context (bash only, exit 0, WISE_STE=off opts out)
 ├── output-styles/
@@ -473,6 +473,16 @@ one-liners below are the rule, not the argument for it.
   outside Claude Code), `plugin_data_root()` falls back to
   `$WISE_DATA_DIR` then `wise_data_root()`; under Claude Code the
   Claude vars win, unchanged.
+- **One Wise root, selected by the user.** `wise_data_root()` resolves
+  `WISE_HOME`, then the pointer file `<default root>/root`, then the default
+  root. Each `~/.local/share/wise` path in this file is the default of that
+  root. A selected root wins over `${CLAUDE_PLUGIN_DATA}` and `WISE_DATA_DIR`
+  in `plugin_data_root()`, and it holds the launcher, `installations.json`,
+  the init registry (`home_root()`) and `engine.json` (`config_file()`).
+  `wise-helpers.py root show|check|set|reset` (`engine/wise_engine/root.py`,
+  standard library only) is the one writer of the pointer. The two bash hooks
+  and `hub/hookcli.py` hold a copy of the resolution rule: change the rule in
+  each copy. Wise cannot move the plugin code, Python or a provider CLI.
 - **Init registry — the one file we write inside `${CLAUDE_PLUGIN_ROOT}`.**
   `/wise-init` caches probe results at
   `${CLAUDE_PLUGIN_ROOT}/.wise-init-registry.yaml`. It lives in the

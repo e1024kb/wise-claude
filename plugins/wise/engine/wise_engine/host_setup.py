@@ -18,6 +18,7 @@ from typing import Any
 import tomlkit
 
 from .launcher import LaunchError, resolve_root, validate_root
+from .paths import home_root
 
 HOSTS = ("claude", "codex", "grok")
 SERVER = "wise-engine"
@@ -43,7 +44,7 @@ def json_bytes(value: Any) -> bytes:
 
 
 def location(home: Path) -> Path:
-    return home / ".local/share/wise"
+    return home_root(home)
 
 
 def config_path(host: str, home: Path, override: str | None = None) -> Path:

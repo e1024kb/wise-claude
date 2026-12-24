@@ -8,7 +8,8 @@
 # This hook only prints that file.
 #
 # HARD CONSTRAINTS - keep them true (see CONTRIBUTING.md §2.4):
-#   • No conductor on this machine: one directory test in bash, then exit.
+#   • No conductor on this machine: two tests in bash (the root pointer, the
+#     directory), then exit.
 #   • No LLM, no network, no Python, no dependency bootstrap.
 #   • Bounded work: read the session id from the payload, print one small file.
 #   • A session that is not a conductor gets no output: the file name is the
@@ -19,7 +20,14 @@
 
 set +e
 
-DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wise/conductor/active"
+# The Wise root: WISE_HOME, then the first line of the pointer file, then the default.
+ROOT="${WISE_HOME:-}"
+DEFAULT_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/wise"
+if [ -z "$ROOT" ] && [ -f "$DEFAULT_ROOT/root" ]; then
+  IFS= read -r ROOT < "$DEFAULT_ROOT/root" 2>/dev/null
+fi
+case "$ROOT" in /*) ;; *) ROOT="$DEFAULT_ROOT" ;; esac
+DIR="$ROOT/conductor/active"
 if [ ! -d "$DIR" ] || [ "${1:-SessionStart}" != "SessionStart" ]; then
   cat >/dev/null 2>&1
   exit 0

@@ -367,7 +367,8 @@ The style hook meets the same bar, adjusted for a start hook:
 
 The messaging hook meets the bar this way:
 
-- **Off by default, one file test.** While `<data root>/hub/enabled` is
+- **Off by default, two file tests.** The script reads the Wise root (one
+  test for the pointer file). While `<data root>/hub/enabled` is
   absent, the script drains stdin and exits in bash. No Python, no socket.
   The user turns messaging on with `/wise-communicator on`.
 - **No LLM, no network.** It talks to a unix socket on the same machine.
@@ -394,7 +395,8 @@ The messaging hook meets the bar this way:
 
 The conductor hook meets the bar this way:
 
-- **One directory test.** While `<data root>/conductor/active/` is absent
+- **Two tests.** The script reads the Wise root (one test for the pointer
+  file). While `<data root>/conductor/active/` is absent
   (no conductor ever ran on this machine), the script drains stdin and
   exits in bash.
 - **No LLM, no network, no Python.** It reads the `session_id` of the

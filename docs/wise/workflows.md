@@ -55,7 +55,7 @@ steps remain engine-owned and retain their existing preflight/recovery contract.
 |---|---|
 | Bundled definitions | `${CLAUDE_PLUGIN_ROOT}/workflows/<name>/workflow.yaml` |
 | User definitions | `<plugin data>/workflows/definitions/<name>/workflow.yaml`, where plugin data is `$CLAUDE_PLUGIN_DATA`, else `$WISE_DATA_DIR`, else the data root |
-| Data root | `$XDG_DATA_HOME/wise`, else `~/.local/share/wise` |
+| Data root (the Wise root) | `$WISE_HOME`, else the first line of the pointer file `<default root>/root` that `/wise-init` writes, else the default root: `$XDG_DATA_HOME/wise`, else `~/.local/share/wise`. A selected root also holds the plugin data (the Python environment, the user definitions), the launcher and `engine.json`. |
 | Run directories | `<data root>/runs/<cwd-slug>/<run-ulid>/` (`<cwd-slug>` = realpath of the cwd with `/` replaced by `-`) |
 | Daemon socket | `$XDG_RUNTIME_DIR/wise/engined.sock`, else `<data root>/engined.sock` |
 | Daemon lock and log | `<data root>/engined.lock`, `<data root>/engined.log` (rotated at 10 MB to `.1`) |

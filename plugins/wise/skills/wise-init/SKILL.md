@@ -61,6 +61,45 @@ Read the bare `STATUS`, `BINARY`, and `VERSION` fields as Python probe results.
   The user runs system installation commands in their own terminal. Offer
   `Done - re-probe` and `Abort init`, then re-run the probe after they respond.
 
+### Wise root folder
+
+Wise puts all that it writes in one folder, the Wise root: the launcher, the
+Python environment, the settings, the run state and the data of each feature.
+The default is `$HOME/.local/share/wise`. A managed machine can refuse programs
+in that folder. Then the user selects a folder where programs can run.
+
+```bash
+"${WISE_PYTHON:-python3}" "${WISE_PLUGIN_ROOT}/scripts/wise-helpers.py" root show
+```
+
+Show `root` to the user in one line. Ask one question when this host has no
+registry yet (step 1), or when the user asks to change the folder: keep this
+folder, or select another one. Do not ask on a repeat run.
+
+For another folder:
+
+1. Run `... wise-helpers.py root check <absolute path>`. It tests that the folder
+   is writable, that a program can run in it, and that the path is short enough
+   for a socket. Show each error and ask for the path again.
+2. Ask whether to move the existing data (runs, messaging, conductor, insights)
+   to the new folder.
+   WARNING: Stop the daemons before a move. Run
+   `bash "${WISE_PLUGIN_ROOT}/engine/engine.sh" daemon stop` and
+   `bash "${WISE_PLUGIN_ROOT}/engine/engine.sh" hub stop`. A run that works then stops.
+3. Run `... wise-helpers.py root set <absolute path>`, with `--move` on a yes.
+   `root reset` goes back to the default folder.
+4. Continue with step 3. It builds the Python environment and the launcher in the
+   new folder and registers this host again.
+
+Tell the user these limits:
+
+- Each other host (Codex, Grok) keeps the old launcher until `/wise-init` runs in it.
+- The old folder keeps its Python environment and launcher. The user can delete
+  the old folder after each host is set up again.
+- Wise cannot move the plugin code (the harness keeps it in its plugin cache),
+  Python, or a provider CLI such as `claude`.
+- `WISE_HOME` in the environment wins over the stored folder.
+
 Python packages are installed only in the managed engine environment. Never use a
 user-site install, change system Python packages, or override package-manager protections.
 

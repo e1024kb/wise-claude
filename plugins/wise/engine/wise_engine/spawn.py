@@ -35,6 +35,8 @@ PASSTHROUGH_VARS = (
     "no_proxy",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
+    # The Wise root of the user: a child resolves the same folders as its parent.
+    "WISE_HOME",
 )
 
 

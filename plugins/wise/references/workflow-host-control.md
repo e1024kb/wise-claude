@@ -30,7 +30,12 @@ servers, credentials or settings. `--config /absolute/config` selects a custom
 profile; pass it when the host's custom location is not already selected by
 `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. Retain it for init registry checks.
 
-The stable launcher is `$HOME/.local/share/wise/bin/wise-engine`. Registration
+The stable launcher is `$HOME/.local/share/wise/bin/wise-engine`. The user can
+select another Wise root with `/wise-init`. When the file
+`$HOME/.local/share/wise/root` exists, its first line is the Wise root: use
+`<root>/` in place of `$HOME/.local/share/wise/` in each path that a skill or a
+reference names, the launcher included. `WISE_HOME` in the environment wins over
+that file. Registration
 stores that resolved absolute path, an argument array containing
 `--wise-host <host> mcp`, and the selected interpreter as `WISE_PYTHON` plus the conductor as `WISE_HOST`.
 Codex can filter the parent environment, so interpreter selection must

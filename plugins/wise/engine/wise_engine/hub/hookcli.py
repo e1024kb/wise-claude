@@ -36,8 +36,18 @@ SUBAGENT_DENIED = re.compile(
 
 
 def data_root(env: dict[str, str]) -> Path:
+    # A standard library copy of `paths.wise_data_root`: this file never imports the engine.
+    named = (env.get("WISE_HOME") or "").strip()
+    if named:
+        return Path(named).expanduser().absolute()
     base = env.get("XDG_DATA_HOME") or str(Path(env.get("HOME", str(Path.home()))) / ".local/share")
-    return Path(base) / "wise"
+    default = Path(base) / "wise"
+    try:
+        with (default / "root").open(encoding="utf-8") as handle:
+            line = handle.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        line = ""
+    return Path(line) if line.startswith("/") else default
 
 
 def socket_path(env: dict[str, str]) -> str:
