@@ -156,7 +156,9 @@ Current actions (all standalone):
   `ticket` units pipeline then ends at `ready` instead of merging.
   One ticket, one thread: a new ticket or topic always gets a new thread,
   a thread owns its ticket and its subtasks and starts no threads, and the
-  helper refuses a `session_id` that another row owns. The invariants
+  helper refuses a `session_id` that another row owns. The conductor
+  starts each thread by itself: it never asks the user to confirm a start
+  or to start a thread by hand. The invariants
   (`conductor.invariants`) are stored in the state, printed by
   `show` / `status` / `watch-health` / `handover`, and win over a handover
   brief or a stored rule. `brief --mode direct` is the path when

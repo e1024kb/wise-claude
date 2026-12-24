@@ -1365,6 +1365,7 @@ def test_invariants_follow_the_setup_and_are_stored(repo, env):
         "model.all=opus",
         "effort.all=high",
         "never merge",
+        "I7 Start threads without a question",
     ):
         assert needle in text
     state["setup"]["merge_policy"] = "green"
