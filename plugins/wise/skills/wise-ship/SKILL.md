@@ -12,7 +12,9 @@ description: >-
   list the steps one by one: "ship it", "ship this", "commit and
   ship", "commit, push, babysit the PR and merge when green", "get
   this merged", "land this", "push it, make CI green, handle the PR
-  comments, then merge", or types `/wise-ship`. For a commit and a push
+  comments, then merge", or types `/wise-ship`. Also use it when there
+  are uncommitted changes and the user answers a "should I commit?"
+  question with a request to ship. For a commit and a push
   only, use `/wise-commit-push`. For an open PR that needs only the
   watch and the merge, use `/wise-pr-watch-auto`.
 argument-hint: "[<max-fix-attempts>] [--minutes <n>]"
@@ -38,21 +40,27 @@ questions beyond the engine's pre-flight in this procedure.
 The usual end of a piece of work is one long sentence: "commit, push,
 babysit the PR, make sure that CI is green and the comments are
 handled, then merge". Each part has a wise command, but the user must
-type four of them and wait between them. `/wise-ship` runs the full
+type each one and wait between them. `/wise-ship` runs the full
 path with one command.
 
-The skill adds no new rules. It runs the routines that the other
-commands own, in sequence:
+The skill is a combination of three existing skills. It adds no new
+rules: it reads the `SKILL.md` of each one and follows its procedure,
+in sequence.
 
-| Stage | Routine | Also used by |
-|---|---|---|
-| Commit | `skills/wise-commit/commit-routine.md` | `/wise-commit`, `/wise-commit-push` |
-| PR | `workflows/ticket-auto/prompts/ensure-pr-auto.md` | `/wise-pr-create-auto` |
-| Watch and merge | the `pr-watch` workflow | `/wise-pr-watch-auto` |
+| Stage | Skill that owns the stage |
+|---|---|
+| Commit | `/wise-commit` |
+| PR | `/wise-pr-create-auto` |
+| Watch and merge | `/wise-pr-watch-auto` |
 
-Change a rule in its routine, not here. This skill owns only the
-sequence, the push of a branch that has no upstream, and the final
-report.
+Change a rule in the skill that owns it, not here. This skill owns
+only four things: the checks before the commit, the push, the sequence
+and the final report. The push is here and not taken from
+`/wise-commit-push` because that skill refuses a branch that has no
+upstream, and a new branch is the usual case for a ship.
+
+A skill file is read as a procedure. It is not invoked through the
+`Skill` tool, so the run stays one command with one final report.
 
 ## Arguments
 
@@ -95,7 +103,7 @@ earlier one: a push that failed is not a reason to open a PR.
 
 ### 1. Checks before any change
 
-Do these checks first, because the commit routine commits before it
+Do these checks first, because the commit stage commits before it
 finds a branch problem.
 
 1. Read `${CLAUDE_PLUGIN_ROOT}/references/pr/github-remote.md` and run
@@ -125,16 +133,15 @@ finds a branch problem.
 
 ### 2. Commit
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-commit/commit-routine.md` and
-follow it with `PUSH=no` and `SIMPLIFY=yes`. `PUSH=no` is deliberate:
-the routine refuses a branch that has no upstream, and a new branch is
-the usual case here. Step 3 does the push.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-commit/SKILL.md` and follow its
+procedure. It stages every change, drafts the subject and commits. It
+does not push: step 3 does.
 
 - `COMMIT: ok ...`: continue.
 - `COMMIT: skip reason="nothing to commit"`: continue. The branch can
   have commits from earlier work that are not pushed or not merged.
 - `COMMIT: failed ...`: stop with
-  `SHIP: failed stage=commit reason="<the routine's reason>"`.
+  `SHIP: failed stage=commit reason="<the reason from the commit stage>"`.
 
 Then confirm that the tree is clean:
 
@@ -182,16 +189,16 @@ decides.
 
 ### 4. Create or refresh the PR
 
-Read
-`${CLAUDE_PLUGIN_ROOT}/workflows/ticket-auto/prompts/ensure-pr-auto.md`
-and follow it end to end with `current_branch` = the branch and
-`project.path` = the git toplevel. It drafts the body from the
-project's PR template and its drafting step mandates a read of
+Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-pr-create-auto/SKILL.md` and
+follow its procedure from its §1. Its §0 remote check is done (step 1
+here) and its `--on` section does not apply. It drafts the body from
+the project's PR template and mandates a read of
 `${CLAUDE_PLUGIN_ROOT}/skills/wise-human-writing/SKILL.md`. Do not skip
 that read.
 
-The fragment ends with `PR-CREATE: number=<n> url=<url>`. Print the PR
-url. If the fragment fails, stop with
+The procedure ends with `PR-CREATE: number=<n> url=<url>`. Print the PR
+url. Ignore its hint to run `/wise-pr-watch-auto`: step 5 does that.
+If the procedure fails, stop with
 `SHIP: failed stage=pr reason="<reason>"`.
 
 ### 5. Watch and merge
@@ -207,19 +214,11 @@ When `reviewDecision` is `REVIEW_REQUIRED`, tell the user now: the run
 will drive the PR to green but cannot merge it until another person
 approves.
 
-Then follow `${CLAUDE_PLUGIN_ROOT}/skills/wise-workflow-run/SKILL.md`
-(read in step 1): its §2 (pre-flight), §3 (start), §4 (wait loop) and
-§5 (final report), with:
-
-- `workflow` = `pr-watch`, `cwd` = the git toplevel.
-- `answers` seeded with `input.max_fix_attempts` and
-  `input.watch_minutes` from the arguments or their defaults. The rest
-  comes from the staged pre-flight, put to the user exactly as that
-  skill prescribes: `harness.<group>`, `permissions.<harness>`,
-  `model.<group>` and `effort.<group>` for the `watch`, `fix`, `review`
-  and `support` groups.
-- `context` = `{}` unless the conversation already knows the ticket
-  that the PR implements (then `ticket[]` as that skill describes).
+Then read `${CLAUDE_PLUGIN_ROOT}/skills/wise-pr-watch-auto/SKILL.md`
+and follow its §1 (verify the PR) and §2 (conduct the `pr-watch`
+workflow). Pass `max_fix_attempts` and `--minutes` from the arguments
+of this skill or their defaults, as if the user gave both: pre-flight
+then asks only harness, permissions, model and effort per phase.
 
 The engine does the watch: it polls CI and each review bot that the
 repo runs, reviews each new head locally with the 3-lens team, fixes
@@ -228,8 +227,8 @@ quiet. It never requests a remote review.
 
 ### 6. Report
 
-The `process` step's `units` row carries `verdict` and `reason`. Read
-the live PR before you report, because the row can be older than the
+The run ends with a `verdict` and a `reason` (§3 of
+`/wise-pr-watch-auto` lists them). Read the live PR before you report, because the row can be older than the
 PR:
 
 ```bash
@@ -321,8 +320,9 @@ Nothing was committed.
   `/wise-pr-watch` for a PR that Sonar gates.
 - Never execute a workflow step here: the engine's provider children
   run the watch, fix and review phases.
-- Never invoke another wise action skill. The routines above are read
-  as procedures, not invoked as skills.
+- Never invoke another wise action skill through the `Skill` tool. The
+  three skill files are read as procedures. Their guardrails apply to
+  their stages.
 - Without a GitHub remote, stop at step 1. Never call `gh pr`.
 - `/wise-workflow-resume <run_id>` continues a watch stage that was
   interrupted. A new `/wise-ship` is also safe: each stage finds the
