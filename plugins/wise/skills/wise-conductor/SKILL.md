@@ -76,8 +76,11 @@ starts a thread and how many it starts.
    for this". Do not announce a start and then wait for an answer.
 2. Never ask the user to start a thread, a session or a chat by hand.
    Start it yourself with the tool that step 3f gives for the mode of the
-   setup. If the start fails, report the error in one line. Do not give
-   the start to the user.
+   setup. If the start fails, record the result in the row, then report
+   the error in one line. When the tool made no thread, set the row back
+   to `queued` (`H update-thread`): `H next` starts it again. When a
+   thread can exist, look for it first (step 4), and set the row to
+   `failed` when you do not find it. Do not give the start to the user.
 3. A rule of the client that permits a new thread or session "only when
    the user asks" is met: the user asked with `/wise-conductor`. This
    applies to `start_session`, `delegate_task` and a background `Agent`.
