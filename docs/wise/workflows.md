@@ -59,7 +59,7 @@ steps remain engine-owned and retain their existing preflight/recovery contract.
 | Run directories | `<data root>/runs/<cwd-slug>/<run-ulid>/` (`<cwd-slug>` = realpath of the cwd with `/` replaced by `-`) |
 | Daemon socket | `$XDG_RUNTIME_DIR/wise/engined.sock`, else `<data root>/engined.sock` |
 | Daemon lock and log | `<data root>/engined.lock`, `<data root>/engined.log` (rotated at 10 MB to `.1`) |
-| Engine config | `$XDG_CONFIG_HOME/wise/engine.json`, else `~/.config/wise/engine.json` |
+| Engine config | `<data root>/engine.json`. `$XDG_CONFIG_HOME/wise/engine.json` when that variable is set and no root is named. The old file `~/.config/wise/engine.json` is read while the root has no `engine.json`. |
 | Message hub | `<data root>/hub/` (`hub.db`, `settings.json`, `enabled`), socket `$XDG_RUNTIME_DIR/wise/hubd.sock`, else `<data root>/hubd.sock`, plus `hubd.lock` and `hubd.log`. See [Wise messaging](messaging.md). |
 | Session profile | `<data root>/profile/<session-id>` (one word, written by `/wise-profile`; read by skills, never by workflows) |
 
@@ -723,7 +723,7 @@ other children.
 
 Children in flight are capped globally and per harness: global 4,
 `claude` 2, `codex` 1, `grok` 1, `antigravity` 1. Override in
-`~/.config/wise/engine.json`:
+`~/.wise/engine.json` (the engine config of [Where things live](#where-things-live)):
 
 ```json
 { "concurrency": { "global": 6, "claude": 3, "codex": 2 } }
@@ -1338,6 +1338,7 @@ codes: 0 ok, 1 error or run failed / cancelled, 2 not found, 64 usage,
 
 | Variable | Effect |
 |---|---|
+| `WISE_HOME` | The Wise root: one folder for the launcher, the Python environment, the settings and the data. It wins over each other source (see [Where things live](#where-things-live)). |
 | `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` | Data root, engine config, socket location. |
 | `CLAUDE_PLUGIN_DATA`, `WISE_DATA_DIR` | User definitions root (see [Where things live](#where-things-live)). |
 | `WISE_EFFORT_CEILING` | Policy ceiling overrides. |
