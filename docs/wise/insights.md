@@ -57,11 +57,11 @@ All three are **gated on `/wise-init`** — see [The `/wise-init` gate](#the-wis
 ## Where things live
 
 All persistent state is off the project tree, under the wise data root
-(`~/.local/share/wise/`, honouring `XDG_DATA_HOME`; resolved via
+(`~/.wise/`, honouring `XDG_DATA_HOME`; resolved via
 `wise_data_root()` in `engine/wise_engine/paths.py`):
 
 ```
-~/.local/share/wise/insights/
+~/.wise/insights/
 ├── ledger.jsonl                 # one redacted record per ingested session
 ├── candidates.json              # derived, frequency-ranked patterns (rewritten by mine)
 ├── decisions.json               # promote / dismiss / retire suppression list
@@ -237,7 +237,7 @@ each independently identify a wise-made skill, so either alone is enough.
 ## Privacy model
 
 - **Local only.** No network, no account. State lives under
-  `~/.local/share/wise/insights/`.
+  `~/.wise/insights/`.
 - **Redaction at ingest.** Before any prompt text is stored, URLs, emails,
   filesystem paths, API-key-shaped secrets (`sk-…`, `ghp_…`, `AKIA…`, …), and
   long opaque tokens are replaced with placeholders; prompts are truncated to

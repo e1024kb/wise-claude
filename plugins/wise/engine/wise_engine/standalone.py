@@ -26,6 +26,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import conductor
 
         return conductor.cli(argv[1:])
+    if argv[:1] == ["root"]:
+        from .root import cli as root_cli
+
+        return root_cli(argv[1:])
     parser = argparse.ArgumentParser(
         description="Wise session, profile, history and supervision helpers"
     )

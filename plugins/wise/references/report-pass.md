@@ -207,7 +207,7 @@ root="$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wise-helpers.py" runs-root 2>/dev
   reports dir is `"$(dirname "$(dirname "$root")")/reports/$slug"` -
   same workspace slug, sibling of the runs tree.
 - If it fails or prints nothing, fall back to
-  `"${XDG_DATA_HOME:-$HOME/.local/share}/wise/reports/$(pwd -P | tr '/' '-')"`
+  `"${WISE_HOME:-$HOME/.wise}/reports/$(pwd -P | tr '/' '-')"`
   (`pwd -P` resolves symlinks the same way `wise-helpers.py` does; keep
   the whole path quoted).
 
@@ -240,7 +240,7 @@ Examples:
 
 ```
 REPORT: ok scope="current session" mode=brief saved=-
-REPORT: ok scope="workflow run 01JD... (ticket-auto)" mode=full saved="/Users/x/.local/share/wise/reports/-Users-x-proj/report-20260822-021045.md"
+REPORT: ok scope="workflow run 01JD... (ticket-auto)" mode=full saved="/Users/x/.wise/reports/-Users-x-proj/report-20260822-021045.md"
 REPORT: failed reason="save errored: mkdir: permission denied"
 ```
 

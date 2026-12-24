@@ -464,7 +464,7 @@ def _install(path: Path, version: str) -> Path:
 
 
 def _registry(home: Path, root: Path) -> None:
-    state = home / ".local/share/wise"
+    state = home / ".wise"
     state.mkdir(parents=True, exist_ok=True)
     (state / "installations.json").write_text(
         json.dumps({"version": 1, "hosts": {"claude": {"plugin_root": str(root)}}})
@@ -503,10 +503,10 @@ def test_stale_installation_fails_open(tmp_path):
         is None
     )
     assert stale_installation({"WISE_HOST": "codex"}, home=home, plugin_root=old) is None
-    (home / ".local/share/wise/installations.json").write_text("{broken")
+    (home / ".wise/installations.json").write_text("{broken")
     assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
     for malformed in ('{"version": 1, "hosts": {"claude": {}}}', "null", '{"hosts": null}'):
-        (home / ".local/share/wise/installations.json").write_text(malformed)
+        (home / ".wise/installations.json").write_text(malformed)
         assert stale_installation({"WISE_HOST": "claude"}, home=home, plugin_root=old) is None
 
 

@@ -23,6 +23,6 @@ For `INIT:uninit`, `INIT:stale:*`, `INIT:dep-missing:*`, or missing Python, run
 **/wise-init** to prepare Python 3.11+, refresh this host's registration and verify
 its session. Read-only callers may report missing setup and stop.
 
-Init state lives at `$HOME/.local/share/wise/init/<host>.json`. Legacy cache state
+Init state lives at `$HOME/.wise/init/<host>.json`, with `$HOME/.wise` as the Wise root of [host control](workflow-host-control.md). Legacy cache state
 is read-only migration input. Preserve all optional-connector skips, including issue trackers. `bootstrap-deps.sh --probe` never installs or writes state. Runtime-only
 bootstrap works without a host, but cannot establish host initialization.

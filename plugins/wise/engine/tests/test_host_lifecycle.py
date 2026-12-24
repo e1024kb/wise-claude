@@ -47,7 +47,7 @@ def profile():
         home.mkdir()
         workflow = root / "workflow.yaml"
         workflow.write_text(WORKFLOW)
-        data = home / ".local/share/wise"
+        data = home / ".wise"
         target = environment_path(ENGINE / "requirements.txt", data)
         venv.EnvBuilder(with_pip=False).create(target)
         version = f"python{sys.version_info.major}.{sys.version_info.minor}"

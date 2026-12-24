@@ -130,7 +130,7 @@ Never guess a prompt from the conversation and never trim, rewrite or
 Before any picker, always run:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" auth --json
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" auth --json
 ```
 
 One row per supported harness: `harness`, `installed`, `login`, `login_cmd`.
@@ -159,7 +159,7 @@ Then:
 For each ready harness read its catalog once (also reused in §4):
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" models <harness>
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" models <harness>
 ```
 
 Load `AskUserQuestion` via `ToolSearch` when it is not already available.
@@ -275,7 +275,7 @@ model id, path or file name containing spaces or metacharacters cannot alter
 the command:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" dispatch --relay \
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" dispatch --relay \
   --harness "$HARNESS" --model "$MODEL" ${EFFORT:+--effort "$EFFORT"} \
   --mode "$MODE" --cwd "$WORKING_TREE" \
   --timeout-s 3600 --prompt-file "$PROMPT_FILE"

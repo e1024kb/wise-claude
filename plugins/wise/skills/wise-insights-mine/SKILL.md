@@ -204,7 +204,7 @@ that drafted skills are starting points to refine, and that they can re-run
   counts.
 - **Privacy.** Example prompts are already redacted by the engine; still, do not
   echo anything that looks like a secret. The ledger lives locally under
-  `~/.local/share/wise/insights/`; mention `insights.py purge --yes` if the user
+  `~/.wise/insights/`; mention `insights.py purge --yes` if the user
   wants to wipe it.
 - **Do not invoke other wise action skills.** This skill stands alone. Drafting
   is done from the inline template, not by delegating to `skill-creator`.

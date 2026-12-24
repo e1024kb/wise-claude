@@ -30,7 +30,7 @@ Source of truth for this page: `plugins/wise/engine/wise_engine/*.py`
 | `/wise-workflow-list` | List bundled and user definitions. |
 | `/wise-workflow-create [--name <name>] <prompt>` | Infer steps, ask harness/model/effort per step, then validate and save a user definition. |
 | `/wise-workflow-remove <name>` | Delete a user definition. Bundled ones are immutable. |
-| `"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" <command>` | The engine CLI (see [CLI](#cli)). |
+| `"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" <command>` | The engine CLI (see [CLI](#cli)). |
 
 The runtime requires Python 3.11+, the selected provider CLI and its login,
 and `gh` for GitHub phases. Set `WISE_HOST` to the current conductor (`claude`,
@@ -55,11 +55,11 @@ steps remain engine-owned and retain their existing preflight/recovery contract.
 |---|---|
 | Bundled definitions | `${CLAUDE_PLUGIN_ROOT}/workflows/<name>/workflow.yaml` |
 | User definitions | `<plugin data>/workflows/definitions/<name>/workflow.yaml`, where plugin data is `$CLAUDE_PLUGIN_DATA`, else `$WISE_DATA_DIR`, else the data root |
-| Data root | `$XDG_DATA_HOME/wise`, else `~/.local/share/wise` |
+| Data root (the Wise root) | `$WISE_HOME`, else `$XDG_DATA_HOME/wise`, else the first line of the pointer file `~/.wise/root` that `/wise-init` writes, else `~/.wise`. The old default `~/.local/share/wise` serves in place of `~/.wise` while it exists and has no `moved-to` file. `/wise-init` moves it. The root also holds the launcher and `engine.json`. A root from `WISE_HOME` or the pointer also holds the plugin data. |
 | Run directories | `<data root>/runs/<cwd-slug>/<run-ulid>/` (`<cwd-slug>` = realpath of the cwd with `/` replaced by `-`) |
 | Daemon socket | `$XDG_RUNTIME_DIR/wise/engined.sock`, else `<data root>/engined.sock` |
 | Daemon lock and log | `<data root>/engined.lock`, `<data root>/engined.log` (rotated at 10 MB to `.1`) |
-| Engine config | `$XDG_CONFIG_HOME/wise/engine.json`, else `~/.config/wise/engine.json` |
+| Engine config | `<data root>/engine.json`. `$XDG_CONFIG_HOME/wise/engine.json` when that variable is set and no root is named. The old file `~/.config/wise/engine.json` is read while the root has no `engine.json`. |
 | Message hub | `<data root>/hub/` (`hub.db`, `settings.json`, `enabled`), socket `$XDG_RUNTIME_DIR/wise/hubd.sock`, else `<data root>/hubd.sock`, plus `hubd.lock` and `hubd.log`. See [Wise messaging](messaging.md). |
 | Session profile | `<data root>/profile/<session-id>` (one word, written by `/wise-profile`; read by skills, never by workflows) |
 
@@ -723,7 +723,7 @@ other children.
 
 Children in flight are capped globally and per harness: global 4,
 `claude` 2, `codex` 1, `grok` 1, `antigravity` 1. Override in
-`~/.config/wise/engine.json`:
+`~/.wise/engine.json` (the engine config of [Where things live](#where-things-live)):
 
 ```json
 { "concurrency": { "global": 6, "claude": 3, "codex": 2 } }
@@ -1274,7 +1274,7 @@ skipped, a unit with a verdict is skipped.
 ## MCP tools
 
 Server `wise-engine` uses a fixed managed launcher under
-`$HOME/.local/share/wise/bin/wise-engine`. `/wise-init` registers it for the
+`$HOME/.wise/bin/wise-engine`. `/wise-init` registers it for the
 current host. The bundled `.mcp.json` is empty to avoid duplicate transports.
 The tool schemas and descriptions are in `engine/wise_engine/mcp_server.py`.
 
@@ -1303,7 +1303,7 @@ keep working, so runs that already started stay reachable.
 
 ## CLI
 
-`"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" <command>` uses the managed
+`"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" <command>` uses the managed
 Python runtime. Standalone session/profile/history/supervision commands use
 `python3 "$WISE_PLUGIN_ROOT/scripts/wise-helpers.py" <command>`, where
 `WISE_PLUGIN_ROOT` is the loaded installation resolved through host control.
@@ -1338,6 +1338,7 @@ codes: 0 ok, 1 error or run failed / cancelled, 2 not found, 64 usage,
 
 | Variable | Effect |
 |---|---|
+| `WISE_HOME` | The Wise root: one folder for the launcher, the Python environment, the settings and the data. It wins over each other source (see [Where things live](#where-things-live)). |
 | `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` | Data root, engine config, socket location. |
 | `CLAUDE_PLUGIN_DATA`, `WISE_DATA_DIR` | User definitions root (see [Where things live](#where-things-live)). |
 | `WISE_EFFORT_CEILING` | Policy ceiling overrides. |
@@ -1369,10 +1370,10 @@ permissions remain run preflight questions; creation never starts a run.
 To author a definition manually:
 
 1. `mkdir <user root>/<name>` and write `workflow.yaml`.
-2. `"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" compile-check <path>`
+2. `"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" compile-check <path>`
    until it prints no errors. Warnings (`until`, `group` on a bash
    step, unknown keys) are allowed but mean something is ignored.
-3. `"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" preflight <name>` to
+3. `"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" preflight <name>` to
    see the questionary a conductor will render.
 4. Run it with `/wise-workflow-run <name>`.
 
@@ -1399,8 +1400,8 @@ Answer a gated run's gate instead of resuming it.
 ## Migration from v1
 
 ```
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" migrate <workflow.yaml>            # dry run: prints the v2 YAML and the notes
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" migrate <workflow.yaml> --write    # in place, original kept as <file>.v1.bak
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" migrate <workflow.yaml>            # dry run: prints the v2 YAML and the notes
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" migrate <workflow.yaml> --write    # in place, original kept as <file>.v1.bak
 ```
 
 Rules (`migrate.py`):

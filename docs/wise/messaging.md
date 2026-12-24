@@ -810,7 +810,7 @@ prompt. A new session joins at its start.
 
 ## 16. Command line
 
-The installed launcher is `$HOME/.local/share/wise/bin/wise-engine`.
+The installed launcher is `$HOME/.wise/bin/wise-engine`.
 
 ```
 wise-engine comm on | off | set <key> <true|false> | settings

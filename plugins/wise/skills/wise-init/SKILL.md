@@ -26,7 +26,7 @@ Select the conductor host explicitly from the current session: `claude`, `codex`
 or `grok`. Set `WISE_HOST` to that host. Never infer it from installed
 provider CLIs. Resolve `WISE_PLUGIN_ROOT` from this loaded skill's location, two
 directories above its skill folder, rather than searching for a newer cache version.
-The registry lives at `$HOME/.local/share/wise/init/<host>.json`. Engine dependencies
+The registry lives at `$HOME/.wise/init/<host>.json`. Engine dependencies
 live in the configured plugin data root. No init state is written into the plugin cache.
 
 ## 1. Read existing decisions
@@ -60,6 +60,68 @@ Read the bare `STATUS`, `BINARY`, and `VERSION` fields as Python probe results.
   installation. Explain that `WISE_PYTHON` can select an existing Python 3.11+ binary.
   The user runs system installation commands in their own terminal. Offer
   `Done - re-probe` and `Abort init`, then re-run the probe after they respond.
+
+### Wise root folder
+
+Wise puts all that it writes in one folder, the Wise root: the launcher, the
+Python environment, the settings, the run state and the data of each feature.
+The default is `$HOME/.wise`. A managed machine can refuse programs in that
+folder. Then the user selects a folder where programs can run.
+
+Read the present root first:
+
+```bash
+"${WISE_PYTHON:-python3}" "${WISE_PLUGIN_ROOT}/scripts/wise-helpers.py" root show
+```
+
+Tell the user the `root` and its `source` in one line:
+
+- `default`: the root is `$HOME/.wise`.
+- `legacy`: the root is the old default `$HOME/.local/share/wise`. Wise moves it.
+- `pointer`: the user selected this root in an earlier `/wise-init`.
+- `env`: `WISE_HOME` or `XDG_DATA_HOME` selects the root. Do not ask and do not
+  move: only the user changes the environment. With `WISE_HOME`, run
+  `... wise-helpers.py root set "$WISE_HOME"`: it stores the same folder for the
+  MCP server and the hooks, which start without the shell environment. With
+  only `XDG_DATA_HOME`, tell the user that `WISE_HOME` selects another root.
+  Continue with step 3.
+
+Ask one question, "Where must the Wise root be?", in these cases: the `source`
+is `legacy`, this host has no registry yet (step 1), or the user asks to change
+the folder. Offer `$HOME/.wise` first (recommended) and "Another folder" with
+free text. For `default` and `pointer`, offer "Keep <root>" first. Do not ask on
+a repeat run with `default` or `pointer`.
+
+When the answer is not the present root, migrate:
+
+1. Run `... wise-helpers.py root check <absolute path>`. It tests that the folder
+   is writable, that a program can run in it, and that the path is short enough
+   for a socket. Show each error and ask for the path again.
+2. WARNING: The move stops a workflow run that works now. Tell the user before
+   you stop the daemons. Run
+   `bash "${WISE_PLUGIN_ROOT}/engine/engine.sh" daemon stop` and
+   `bash "${WISE_PLUGIN_ROOT}/engine/engine.sh" hub stop`. Ignore an error of a
+   daemon that does not run.
+3. Run `... wise-helpers.py root set <absolute path> --move`. It moves the
+   existing data (runs, messaging, conductor, insights, reports, profiles, init
+   state) and prints `moved` and `kept`. A `kept` entry is in the new root
+   already and stays in the old one: report it. A new install has no data, and
+   the command only stores the root.
+4. Continue with step 3. It builds the Python environment and the launcher in the
+   new root and registers this host again.
+5. After step 3 passes, tell the user that the old folder still holds its Python
+   environment and launcher. Those hosts that did not run `/wise-init` yet
+   (Codex, Grok) use the old launcher until then.
+   WARNING: Do not tell the user to delete the old folder while `kept` has an
+   entry: that data is only in the old folder. With an empty `kept`, the user
+   can delete the old folder after `/wise-init` ran in each other host. Never
+   delete it yourself.
+
+Tell the user these limits once:
+
+- Wise cannot move the plugin code (the harness keeps it in its plugin cache),
+  Python, or a provider CLI such as `claude`.
+- `WISE_HOME` in the environment wins over the stored folder.
 
 Python packages are installed only in the managed engine environment. Never use a
 user-site install, change system Python packages, or override package-manager protections.
@@ -105,7 +167,7 @@ Show the preview's configuration paths and changes before applying. For a custom
 configuration path, pass the same absolute `--config` to setup, doctor, and registry
 refresh/check. Follow the shared [host control reference](../../references/workflow-host-control.md)
 for host-specific registration, exact Claude installation selectors, and rollback.
-The stable launcher is `$HOME/.local/share/wise/bin/wise-engine`; select its host
+The stable launcher is `$HOME/.wise/bin/wise-engine`; select its host
 with `--wise-host "$WISE_HOST"` or `WISE_HOST`.
 
 Use each host's native checks in the shared reference.

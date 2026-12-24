@@ -8,7 +8,8 @@
 # This hook only prints that file.
 #
 # HARD CONSTRAINTS - keep them true (see CONTRIBUTING.md §2.4):
-#   • No conductor on this machine: one directory test in bash, then exit.
+#   • No conductor on this machine: read the Wise root and test the
+#     directory in bash, then exit.
 #   • No LLM, no network, no Python, no dependency bootstrap.
 #   • Bounded work: read the session id from the payload, print one small file.
 #   • A session that is not a conductor gets no output: the file name is the
@@ -19,7 +20,26 @@
 
 set +e
 
-DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wise/conductor/active"
+# The Wise root: WISE_HOME, then XDG_DATA_HOME, then the first line of the pointer
+# file ~/.wise/root, then the default ~/.wise.
+# The old default ~/.local/share/wise serves until /wise-init moves it to ~/.wise.
+ROOT="${WISE_HOME:-}"
+if [ -z "$ROOT" ] && [ -n "${XDG_DATA_HOME:-}" ]; then
+  ROOT="$XDG_DATA_HOME/wise"
+fi
+if [ -z "$ROOT" ] && [ -f "$HOME/.wise/root" ]; then
+  IFS= read -r ROOT < "$HOME/.wise/root" 2>/dev/null
+fi
+case "$ROOT" in
+  /*) ;;
+  *)
+    ROOT="$HOME/.wise"
+    if [ -d "$HOME/.local/share/wise" ] && [ ! -e "$HOME/.local/share/wise/moved-to" ]; then
+      ROOT="$HOME/.local/share/wise"
+    fi
+    ;;
+esac
+DIR="$ROOT/conductor/active"
 if [ ! -d "$DIR" ] || [ "${1:-SessionStart}" != "SessionStart" ]; then
   cat >/dev/null 2>&1
   exit 0

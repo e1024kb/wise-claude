@@ -139,7 +139,7 @@ below.
 `wise` learns from how you actually use Claude Code. A single SessionEnd
 hook (`hooks/session-end-ingest.sh` — local, no LLM, no network, never
 blocks exit) quietly records each finished session into a local ledger
-under `~/.local/share/wise/insights/`, keeping only **redacted** prompt
+under `~/.wise/insights/`, keeping only **redacted** prompt
 text and tool **names** (never tool inputs).
 
 Run `/wise-insights-mine` whenever you like. It clusters those sessions
@@ -162,7 +162,7 @@ Once you've accumulated learned skills, **`/wise-insights-refine`** is the
 ones (deterministic token overlap, with the merge confirmed by you), and —
 per-group — **merges** redundant skills into one aggregated skill and
 **retires** the originals. Retirement is reversible: each retired skill is
-copied to `~/.local/share/wise/insights/skill-backups/` first, and only
+copied to `~/.wise/insights/skill-backups/` first, and only
 wise-managed skills (those carrying the provenance marker) are ever retired —
 hand-written skills are suggestion-only. `--dry-run` shows the plan without
 touching anything.
@@ -204,7 +204,7 @@ started on demand by the plugin's `wise-engine` MCP server), spawns the
 vendor CLIs headless (`claude -p`, `codex exec`, `grok -p`, `agy -p`)
 under your existing logins, schedules the step DAG (steps whose
 dependencies are all done run together), and persists every run under
-`~/.local/share/wise/runs/<cwd-slug>/<run-ulid>/` (`state.json` +
+`~/.wise/runs/<cwd-slug>/<run-ulid>/` (`state.json` +
 `events.jsonl`, honours `XDG_DATA_HOME`). The main Claude, Codex, Grok,
 or T3 Code harness is a thin conductor: it renders every pre-flight question
 through its native GUI/TUI picker or rendered MCP forms. Every skill starts by

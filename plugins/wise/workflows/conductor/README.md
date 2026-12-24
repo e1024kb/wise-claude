@@ -143,7 +143,7 @@ never stored: the conductor sets them for each thread. The exception is
 | Conductor state | `<wise-data>/conductor/<cwd-slug>/<id>/state.json` | Setup, `ticket-auto` answers, ledger, learned expected CI jobs per base branch. |
 | Project rules | `<wise-data>/conductor/<cwd-slug>/project.json` | Base rule and mapping, merge policy, PR state, worktree pattern, expected CI jobs. A later conductor of the same workspace starts from them. |
 
-`<wise-data>` is `$XDG_DATA_HOME/wise`, else `~/.local/share/wise`.
+`<wise-data>` is `$XDG_DATA_HOME/wise`, else `~/.wise`.
 
 ## Threads
 

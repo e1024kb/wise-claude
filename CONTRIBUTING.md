@@ -367,7 +367,8 @@ The style hook meets the same bar, adjusted for a start hook:
 
 The messaging hook meets the bar this way:
 
-- **Off by default, one file test.** While `<data root>/hub/enabled` is
+- **Off by default, a few file tests.** The script reads the Wise root
+  (the pointer file and the default folder). While `<data root>/hub/enabled` is
   absent, the script drains stdin and exits in bash. No Python, no socket.
   The user turns messaging on with `/wise-communicator on`.
 - **No LLM, no network.** It talks to a unix socket on the same machine.
@@ -394,7 +395,8 @@ The messaging hook meets the bar this way:
 
 The conductor hook meets the bar this way:
 
-- **One directory test.** While `<data root>/conductor/active/` is absent
+- **A few tests.** The script reads the Wise root (the pointer file and
+  the default folder). While `<data root>/conductor/active/` is absent
   (no conductor ever ran on this machine), the script drains stdin and
   exits in bash.
 - **No LLM, no network, no Python.** It reads the `session_id` of the
@@ -593,10 +595,10 @@ tree:
   probe. It lives in the install dir on purpose — every
   `/plugin install wise@…` wipes it, giving natural invalidation —
   and is `.gitignore`d.
-- **Workflow run state** — `~/.local/share/wise/runs/<cwd-slug>/<run-ulid>/`
+- **Workflow run state** — `~/.wise/runs/<cwd-slug>/<run-ulid>/`
   (honours `XDG_DATA_HOME`). Per-workspace by design; see
   [§9](#9-workflow-subsystem).
-- **Insights store** — `~/.local/share/wise/insights/` (honours
+- **Insights store** — `~/.wise/insights/` (honours
   `XDG_DATA_HOME`; via `wise_data_root()`). Holds the self-improvement loop's
   `ledger.jsonl` (one redacted record per ingested session), `candidates.json`
   (the derived, frequency-ranked patterns), `decisions.json` (the

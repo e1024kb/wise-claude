@@ -56,7 +56,7 @@ from .ledger import (
     usage_tokens,
     usage_total,
 )
-from .paths import cwd_slug, ENGINE_ROOT
+from .paths import config_file, cwd_slug, ENGINE_ROOT
 from .permissions import effective_mode, provider_permission
 from .preflight import (
     apply_answers,
@@ -145,11 +145,7 @@ async def create_run_worktree(cwd: str, workflow: str, run_id: str, env: dict[st
 
 
 def default_config_path(env: Any = None) -> str:
-    env = os.environ if env is None else env
-    return str(
-        Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME", str(Path.home()))) / ".config")
-        / "wise/engine.json"
-    )
+    return str(config_file(env))
 
 
 def load_caps(config_path: str, overrides: Json | None = None) -> Json:

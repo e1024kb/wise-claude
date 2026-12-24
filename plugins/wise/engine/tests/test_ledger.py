@@ -73,10 +73,13 @@ def test_session_fresh(stamp, seconds, expected):
 
 def test_roots(tmp_path):
     assert wise_data_root({"XDG_DATA_HOME": "/xdg"}) == Path("/xdg/wise")
-    assert wise_data_root({"HOME": "/home/u"}) == Path("/home/u/.local/share/wise")
-    assert plugin_data_root({"CLAUDE_PLUGIN_DATA": "/cpd", "WISE_DATA_DIR": "/wdd"}) == Path("/cpd")
-    assert plugin_data_root({"WISE_DATA_DIR": "/wdd"}) == Path("/wdd")
-    assert plugin_data_root({"HOME": "/home/u"}) == Path("/home/u/.local/share/wise")
+    assert wise_data_root({"HOME": "/home/u"}) == Path("/home/u/.wise")
+    home = {"HOME": "/home/u"}
+    assert plugin_data_root(
+        {**home, "CLAUDE_PLUGIN_DATA": "/cpd", "WISE_DATA_DIR": "/wdd"}
+    ) == Path("/cpd")
+    assert plugin_data_root({**home, "WISE_DATA_DIR": "/wdd"}) == Path("/wdd")
+    assert plugin_data_root({"HOME": "/home/u"}) == Path("/home/u/.wise")
     assert runs_root(
         tmp_path, {"XDG_DATA_HOME": str(tmp_path)}
     ) == tmp_path / "wise/runs" / cwd_slug(tmp_path)

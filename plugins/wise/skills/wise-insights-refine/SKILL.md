@@ -134,7 +134,7 @@ re-running will surface them again until you merge or the overlap changes.)
 Report each group's outcome: merged (new skill path + which sources retired +
 their backup dirs), kept, skipped. Remind the user the merged skills are starting
 points to refine, that retired skills are recoverable from
-`~/.local/share/wise/insights/skill-backups/`, and that deleting a merged skill
+`~/.wise/insights/skill-backups/`, and that deleting a merged skill
 lets `/wise-insights-mine` resurface its underlying patterns.
 
 ## Guardrails

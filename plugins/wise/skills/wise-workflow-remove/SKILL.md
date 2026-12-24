@@ -42,8 +42,8 @@ pointer to `/wise-workflow-list`.
 ## Locate through canonical roots
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" definition-roots
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" definition-roots
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs
 ```
 
 Use the returned `user_root` and `bundled_root`, not a duplicated
