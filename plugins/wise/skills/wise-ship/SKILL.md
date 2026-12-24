@@ -116,7 +116,13 @@ finds a branch problem.
    ```bash
    git rev-parse --show-toplevel
    git symbolic-ref --quiet --short HEAD
+   gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
+   date -u +%Y-%m-%dT%H:%M:%SZ
    ```
+
+   The third line is the default branch of the repository, for
+   example `develop`. Treat it as `main` below. The last line is the
+   start time of this run: step 5 needs it.
 
    - No branch (detached HEAD): stop with
      `SHIP: failed stage=check reason="detached HEAD; check out a branch first"`.
@@ -124,8 +130,8 @@ finds a branch problem.
      `SHIP: failed stage=check reason="<branch> is a release branch; check out a feature branch first"`.
      A PR from a new branch would target the default branch, which is
      not what a release branch needs.
-   - `main` or `master`: after check 3, create a feature branch
-     (step 1a), then continue on it.
+   - `main`, `master` or the default branch: after check 3, create a
+     feature branch (step 1a), then continue on it.
    - Any other branch: continue.
 
 3. Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-workflow-run/SKILL.md` and
@@ -134,7 +140,7 @@ finds a branch problem.
    PR is open. On a failure, stop with
    `SHIP: failed stage=check reason="<the check's reason>"`.
 
-#### 1a. Create a feature branch from `main` or `master`
+#### 1a. Create a feature branch from `main`, `master` or the default branch
 
 The user wants one command also when the work started on the default
 branch. A push to that branch is never an option, so move the work to
@@ -249,6 +255,20 @@ workflow). Pass `max_fix_attempts` and `--minutes` from the arguments
 of this skill or their defaults, as if the user gave both: pre-flight
 then asks only harness, permissions, model and effort per phase.
 
+The engine counts a human comment only from the start of its run, so
+a comment that arrives while the user answers the pre-flight is not
+seen. Close that gap: after the pre-flight answers and immediately
+before the start of the run, read
+
+```bash
+gh pr view --json comments,reviews
+gh api user --jq .login
+```
+
+If a person (not a bot, not your own login) left a comment or a
+review after the start time of step 1, do not start the run. Stop
+with `SHIP: needs-human pr=<url> reason="<login> commented on the PR"`.
+
 The engine does the watch: it polls CI and each review bot that the
 repo runs, reviews each new head locally with the 3-lens team, fixes
 what they raise, pushes, and merges when the PR is green, reviewed and
@@ -271,17 +291,28 @@ alone on its own line. Take the first row that matches:
 | Live state, verdict and reason | Final line |
 |---|---|
 | `state` is `MERGED` | `SHIP: merged pr=<url>` |
-| `all-green`, the reason starts with `merge blocked`, and `reviewDecision` is `REVIEW_REQUIRED` | `SHIP: waiting-approval pr=<url>` |
+| `all-green`, the reason starts with `merge blocked`, `reviewDecision` is `REVIEW_REQUIRED`, and no other cause shows (see below) | `SHIP: waiting-approval pr=<url>` |
 | `all-green` and `reviewDecision` is `CHANGES_REQUESTED` | `SHIP: needs-human pr=<url> reason="a reviewer requested changes"` |
 | any other `all-green` (the wall clock, a failed local review, a merge queue, another branch rule) | `SHIP: needs-human pr=<url> reason="<the row's reason>"` |
 | `blocked`, `partial`, `exhausted`, `non-fast-forward`, `human-intervention` | `SHIP: needs-human pr=<url> reason="<the row's reason>"` |
 | `failed` or `skipped` | `SHIP: failed stage=watch reason="<the row's reason>"` |
 | no row: the user cancelled the pre-flight, or the run failed before the `process` step | `SHIP: failed stage=watch reason="<the run's error>"` |
 
-`waiting-approval` needs both conditions. The engine also gives
-`all-green` when the time ran out or its own review failed, and a PR
-that still needs an approval can be in that state too. Only a refused
-merge shows that the approval is the one thing that is missing.
+`waiting-approval` needs all of these conditions. The engine also
+gives `all-green` when the time ran out or its own review failed, and a
+PR that still needs an approval can be in that state too. The engine
+also puts `merge blocked` before each merge error, not only before a
+missing approval. Another cause shows when one of these is true:
+
+- The text after `merge blocked:` names something else: a conflict, a
+  head commit that does not match, a merge queue, a required check, an
+  authentication or network error.
+- `gh pr view --json mergeable` gives `CONFLICTING`.
+- `gh pr checks` shows a check that is not green.
+
+Then the outcome is `needs-human` with the row's reason. In each case,
+print the text after `merge blocked:` in the summary, so the user can
+see what GitHub said.
 
 For `waiting-approval`, say it in plain words before the final line:
 the PR is green, all checks passed, the review comments are handled,
@@ -339,14 +370,16 @@ SHIP: merged pr=https://github.com/owner/repo/pull/414
 - Never merge from this skill. The engine's watch stage owns the merge
   and binds it to the head that it validated.
 - Never `--force`, `--force-with-lease`, `--no-verify`, `--amend`, pull
-  or rebase. Never push to `main`, `master` or `release*`: on `main` or
-  `master` the work moves to a new branch first.
+  or rebase. Never push to `main`, `master`, the default branch or
+  `release*`: on the first three the work moves to a new branch first.
 - Never trigger or request a review bot (Copilot code review,
   CodeRabbit). The engine never does either.
 - The only questions are the engine's pre-flight and a gate that the
   run opens. Never answer one yourself and never ask anything else.
-- A human comment on the PR stands the run down. Report it as
-  `needs-human`. Do not answer the comment and do not start the watch
+- A comment or review from another person on the PR stands the run
+  down. Report it as `needs-human`. A comment from the GitHub account
+  that runs the skill does not stop the run: to stop it, cancel the
+  run. Do not answer the comment and do not start the watch
   again without the user.
 - Sonar issues are not part of the engine loop. Point the user to
   `/wise-pr-watch` for a PR that Sonar gates.
