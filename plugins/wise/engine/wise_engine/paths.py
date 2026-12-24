@@ -8,19 +8,35 @@ ENGINE_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = ENGINE_ROOT.parent
 
 
-# The user can move all that Wise writes to one folder: the Wise root.
+# The Wise root is the one folder where Wise puts all that it writes. The user can move it.
 ROOT_VAR = "WISE_HOME"
-# A text file in the default root. Its first line is the path of the Wise root.
+ROOT_NAME = ".wise"
+# The default before `~/.wise`. An install that still has it uses it until `/wise-init` moves it.
+LEGACY_ROOT = ".local/share/wise"
+# A text file in `~/.wise`. Its first line is the path of the root that the user selected.
 ROOT_POINTER = "root"
 
 
+def _home(values: Mapping[str, str]) -> Path:
+    return Path(values.get("HOME") or str(Path.home()))
+
+
+def preferred_root(env: Mapping[str, str] | None = None) -> Path:
+    """The default root of a new install: `~/.wise`."""
+    return _home(os.environ if env is None else env) / ROOT_NAME
+
+
+def legacy_root(env: Mapping[str, str] | None = None) -> Path | None:
+    """The old default `~/.local/share/wise`, while it exists and `~/.wise` does not."""
+    home = _home(os.environ if env is None else env)
+    old = home / LEGACY_ROOT
+    return old if old.is_dir() and not (home / ROOT_NAME).exists() else None
+
+
 def default_root(env: Mapping[str, str] | None = None) -> Path:
-    """The root when the user selected none: `$XDG_DATA_HOME/wise` or `~/.local/share/wise`."""
+    """The root when the user selected none: `~/.wise`, or the old default until its move."""
     values = os.environ if env is None else env
-    base = values.get("XDG_DATA_HOME") or str(
-        Path(values.get("HOME", str(Path.home()))) / ".local/share"
-    )
-    return Path(base) / "wise"
+    return legacy_root(values) or preferred_root(values)
 
 
 def read_pointer(path: Path) -> Path | None:
@@ -32,17 +48,35 @@ def read_pointer(path: Path) -> Path | None:
     return Path(line) if line.startswith("/") else None
 
 
-def configured_root(env: Mapping[str, str] | None = None) -> Path | None:
-    """The root that the user selected: `WISE_HOME`, then the pointer file. None for the default.
-
-    The pointer is in the default root of the given environment. A test that sets
-    `XDG_DATA_HOME` or `HOME` to a temporary folder never reads the pointer of the user.
-    """
+def selected_root(env: Mapping[str, str] | None = None) -> Path | None:
+    """The root that the user named: `WISE_HOME`, then the pointer file `~/.wise/root`."""
     values = os.environ if env is None else env
     named = (values.get(ROOT_VAR) or "").strip()
     if named:
         return Path(named).expanduser().absolute()
-    return read_pointer(default_root(values) / ROOT_POINTER)
+    if values.get("XDG_DATA_HOME"):
+        # The environment wins over the stored pointer. A test that sets `XDG_DATA_HOME`
+        # to a temporary folder then never reads the pointer of the user.
+        return None
+    return read_pointer(preferred_root(values) / ROOT_POINTER)
+
+
+def configured_root(env: Mapping[str, str] | None = None) -> Path | None:
+    """A root that is not the default: a named root, then `$XDG_DATA_HOME/wise`."""
+    values = os.environ if env is None else env
+    named = selected_root(values)
+    if named is not None:
+        return named
+    return Path(values["XDG_DATA_HOME"]) / "wise" if values.get("XDG_DATA_HOME") else None
+
+
+def root_source(env: Mapping[str, str] | None = None) -> str:
+    values = os.environ if env is None else env
+    if (values.get(ROOT_VAR) or "").strip() or values.get("XDG_DATA_HOME"):
+        return "env"
+    if configured_root(values) is not None:
+        return "pointer"
+    return "legacy" if legacy_root(values) else "default"
 
 
 def wise_data_root(env: Mapping[str, str] | None = None) -> Path:
@@ -51,34 +85,40 @@ def wise_data_root(env: Mapping[str, str] | None = None) -> Path:
 
 
 def plugin_data_root(env: Mapping[str, str] | None = None) -> Path:
-    """Where the Python environment and the user workflows are. A selected root wins."""
+    """Where the Python environment and the user workflows are. A named root wins."""
     values = os.environ if env is None else env
-    selected = configured_root(values)
-    if selected is not None:
-        return selected
+    named = selected_root(values)
+    if named is not None:
+        return named
     override = values.get("CLAUDE_PLUGIN_DATA") or values.get("WISE_DATA_DIR")
-    return Path(override) if override else default_root(values)
+    return Path(override) if override else wise_data_root(values)
 
 
 def home_root(home: Path) -> Path:
     """The root for one home folder. It reads the process environment only for the real home.
 
-    The launcher, `installations.json` and the init registry stay in `~/.local/share/wise`
-    by default and do not follow `XDG_DATA_HOME`. A selected root moves them.
+    The launcher, `installations.json` and the init registry do not follow
+    `XDG_DATA_HOME`: a harness starts the launcher with no shell environment.
     """
     real = home.absolute() == Path.home().absolute()
-    values = {k: v for k, v in os.environ.items() if k != "HOME"} if real else {}
-    return configured_root({**values, "HOME": str(home)}) or home / ".local/share/wise"
+    values = {"HOME": str(home)}
+    if real and (os.environ.get(ROOT_VAR) or "").strip():
+        values[ROOT_VAR] = os.environ[ROOT_VAR]
+    return wise_data_root(values)
 
 
 def config_file(env: Mapping[str, str] | None = None) -> Path:
-    """The engine settings file: `engine.json` in a selected root, else `~/.config/wise/`."""
+    """The engine settings file: `engine.json` in the Wise root.
+
+    `XDG_CONFIG_HOME` still selects `wise/engine.json` in it. The old file
+    `~/.config/wise/engine.json` is read while the root has no `engine.json`.
+    """
     values = os.environ if env is None else env
-    selected = configured_root(values)
-    if selected is not None:
-        return selected / "engine.json"
-    base = values.get("XDG_CONFIG_HOME") or Path(values.get("HOME", str(Path.home()))) / ".config"
-    return Path(base) / "wise/engine.json"
+    if values.get("XDG_CONFIG_HOME") and selected_root(values) is None:
+        return Path(values["XDG_CONFIG_HOME"]) / "wise/engine.json"
+    current = wise_data_root(values) / "engine.json"
+    old = _home(values) / ".config/wise/engine.json"
+    return old if old.is_file() and not current.exists() else current
 
 
 def cwd_slug(cwd: str | Path | None = None) -> str:

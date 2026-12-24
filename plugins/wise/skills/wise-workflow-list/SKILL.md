@@ -56,7 +56,7 @@ the skill name.
 
 Run the init-check per `${WISE_PLUGIN_ROOT}/references/init-check.md`,
 firing `init-registry.py check` and the data call
-`"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs` together in one message. On `INIT:ok`, use the
+`"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs` together in one message. On `INIT:ok`, use the
 `list-defs` output and jump to §2; otherwise follow the reference's
 fallback. This skill is read-only, so on `BOOTSTRAP:need-python` it
 relays the `OPTION:` lines and stops rather than driving an install

@@ -4,7 +4,7 @@
 > workflow engine that runs multi-step jobs across several AI coding CLIs, and
 > ready-made pipelines that take a ticket all the way to a merged PR.
 
-![version](https://img.shields.io/badge/version-10.7.0-blue)
+![version](https://img.shields.io/badge/version-11.0.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational)
 
@@ -242,19 +242,19 @@ steps:
 Save it, check it, preview its questions, and run it:
 
 1. Save it as `workflows/definitions/release-notes/workflow.yaml` under the
-   wise data directory (usually `~/.local/share/wise`).
+   wise data directory (usually `~/.wise`).
    `wise-engine definition-roots` prints the exact folder.
 2. Validate: `wise-engine compile-check release-notes`.
 3. Preview the pre-flight questions: `wise-engine preflight release-notes`.
 4. Run it: `/wise-workflow-run release-notes`.
 
-`wise-engine` is the launcher at `~/.local/share/wise/bin/wise-engine`, created
+`wise-engine` is the launcher at `~/.wise/bin/wise-engine`, created
 by `/wise-init`.
 
 Wise puts all that it writes in one folder, the Wise root. The default is
-`~/.local/share/wise`. On a machine that refuses programs in that folder,
-`/wise-init` lets you select another folder. `WISE_HOME` does the same from
-the environment.
+`~/.wise`. `/wise-init` shows the root, lets you select another folder, and
+moves an existing setup to it, also from the old default
+`~/.local/share/wise`. `WISE_HOME` selects the root from the environment.
 
 #### The building blocks
 

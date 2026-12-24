@@ -34,15 +34,40 @@ def hookcli():
     return module
 
 
-def test_the_default_root_is_unchanged(env, tmp_path):
-    default = tmp_path / "home/.local/share/wise"
+def test_the_default_root_is_dot_wise(env, tmp_path):
+    default = tmp_path / "home/.wise"
     assert paths.wise_data_root(env) == default
     assert paths.configured_root(env) is None
     assert root.show(env)["source"] == "default"
+    assert paths.home_root(tmp_path / "home") == default
+    assert location(tmp_path / "home") == default
+    assert hookcli().data_root(dict(env)) == default
+    assert paths.config_file(env) == default / "engine.json"
     assert paths.plugin_data_root({**env, "CLAUDE_PLUGIN_DATA": "/plugin/data"}) == Path(
         "/plugin/data"
     )
-    assert paths.config_file(env) == tmp_path / "home/.config/wise/engine.json"
+
+
+def test_the_old_default_serves_until_its_move(env, tmp_path):
+    old = tmp_path / "home/.local/share/wise"
+    (old / "runs/a").mkdir(parents=True)
+    (old / "bin").mkdir()
+    settings = tmp_path / "home/.config/wise/engine.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{}")
+    assert paths.wise_data_root(env) == old
+    assert paths.home_root(tmp_path / "home") == old
+    assert hookcli().data_root(dict(env)) == old
+    assert paths.config_file(env) == settings
+    assert root.show(env)["source"] == "legacy"
+    # A check of the new folder does not end the use of the old default.
+    assert root.cli(["check", str(tmp_path / "home/.wise")], env) == 0
+    assert root.show(env)["source"] == "legacy"
+    assert root.cli(["reset", "--move"], env) == 0
+    new = tmp_path / "home/.wise"
+    assert paths.wise_data_root(env) == new and hookcli().data_root(dict(env)) == new
+    assert (new / "runs/a").is_dir() and (old / "bin").is_dir()
+    assert root.show(env)["source"] == "default" and not (new / "root").exists()
 
 
 def test_a_stored_root_moves_every_folder(env, tmp_path):
@@ -60,32 +85,31 @@ def test_a_stored_root_moves_every_folder(env, tmp_path):
     assert root.show(env) == {
         "root": str(target),
         "source": "pointer",
-        "default": str(tmp_path / "home/.local/share/wise"),
-        "pointer": str(tmp_path / "home/.local/share/wise/root"),
+        "default": str(tmp_path / "home/.wise"),
+        "pointer": str(tmp_path / "home/.wise/root"),
     }
 
 
-def test_the_environment_variable_wins_and_blocks_a_stored_change(env, tmp_path):
+@pytest.mark.parametrize("name", ["WISE_HOME", "XDG_DATA_HOME"])
+def test_the_environment_wins_and_blocks_a_stored_change(name, env, tmp_path):
     root.set_root(tmp_path / "stored", env)
-    named = {**env, "WISE_HOME": str(tmp_path / "named")}
-    assert paths.wise_data_root(named) == tmp_path / "named"
-    assert hookcli().data_root(named) == tmp_path / "named"
+    named = {**env, name: str(tmp_path / "named")}
+    expected = tmp_path / "named" / ("" if name == "WISE_HOME" else "wise")
+    assert paths.wise_data_root(named) == expected
+    assert hookcli().data_root(named) == expected
     assert root.show(named)["source"] == "env"
-    with pytest.raises(root.RootError, match="WISE_HOME"):
+    with pytest.raises(root.RootError, match="WISE_HOME or XDG_DATA_HOME"):
         root.set_root(tmp_path / "other", named)
 
 
-def test_an_isolated_environment_does_not_read_the_pointer_of_the_user(env, tmp_path):
-    root.set_root(tmp_path / "stored", env)
-    isolated = {**env, "XDG_DATA_HOME": str(tmp_path / "data")}
-    assert paths.wise_data_root(isolated) == tmp_path / "data/wise"
-    assert hookcli().data_root(isolated) == tmp_path / "data/wise"
-    # A home that is not the real one never reads WISE_HOME of the process.
-    assert paths.home_root(tmp_path / "elsewhere") == tmp_path / "elsewhere/.local/share/wise"
+def test_another_home_does_not_read_the_environment_of_the_process(env, tmp_path, monkeypatch):
+    monkeypatch.setenv("WISE_HOME", str(tmp_path / "named"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    assert paths.home_root(tmp_path / "elsewhere") == tmp_path / "elsewhere/.wise"
 
 
 def test_a_bad_pointer_falls_back_to_the_default(env, tmp_path):
-    default = tmp_path / "home/.local/share/wise"
+    default = tmp_path / "home/.wise"
     default.mkdir(parents=True)
     (default / "root").write_text("relative/path\n")
     assert paths.wise_data_root(env) == default
@@ -101,8 +125,8 @@ def test_check_refuses_a_bad_folder(env, tmp_path):
     no_runtime = {k: v for k, v in env.items() if k != "XDG_RUNTIME_DIR"}
     assert any("too long for a unix socket" in e for e in root.check(long, no_runtime))
     assert root.check(long, env) == []
-    assert root.check(tmp_path / "good", env) == []
-    assert list((tmp_path / "good").iterdir()) == []
+    assert root.check(tmp_path / "a/good", env) == []
+    assert not (tmp_path / "a").exists()
 
 
 def test_check_reports_a_folder_where_no_program_runs(env, tmp_path, monkeypatch):
@@ -115,7 +139,8 @@ def test_check_reports_a_folder_where_no_program_runs(env, tmp_path, monkeypatch
 
 
 def test_a_move_takes_the_data_and_leaves_what_is_built_again(env, tmp_path):
-    old = tmp_path / "home/.local/share/wise"
+    old = tmp_path / "apps/old"
+    root.set_root(old, env)
     for name in ("runs/a", "hub", "python/abc", "bin"):
         (old / name).mkdir(parents=True)
     for name in ("installations.json", "launcher.py", "engined.log", "setup.lock"):
@@ -133,7 +158,6 @@ def test_a_move_takes_the_data_and_leaves_what_is_built_again(env, tmp_path):
         "installations.json",
         "launcher.py",
         "python",
-        "root",
         "setup.lock",
     ]
 
@@ -148,7 +172,7 @@ def test_a_move_stops_when_a_daemon_runs(env, tmp_path, monkeypatch):
 def test_reset_removes_the_pointer(env, tmp_path, capsys):
     assert root.cli(["set", str(tmp_path / "apps/wise")], env) == 0
     assert root.cli(["reset"], env) == 0
-    assert not (tmp_path / "home/.local/share/wise/root").exists()
+    assert not (tmp_path / "home/.wise/root").exists()
     assert root.cli(["check", "relative"], env) == 1
     capsys.readouterr()
     assert root.cli(["show"], env) == 0
@@ -156,9 +180,18 @@ def test_reset_removes_the_pointer(env, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("hook", ["comm.sh", "conductor-invariants.sh"])
-def test_the_hooks_read_the_root(hook, env, tmp_path):
-    target = tmp_path / "apps/wise"
-    root.set_root(target, env)
+@pytest.mark.parametrize("kind", ["default", "legacy", "pointer", "env"])
+def test_the_hooks_read_the_root(hook, kind, env, tmp_path):
+    target = {
+        "default": tmp_path / "home/.wise",
+        "legacy": tmp_path / "home/.local/share/wise",
+        "pointer": tmp_path / "apps/wise",
+        "env": tmp_path / "named",
+    }[kind]
+    if kind == "pointer":
+        root.set_root(target, env)
+    if kind == "env":
+        env = {**env, "WISE_HOME": str(target)}
     session = "local_abc"
     (target / "conductor/active").mkdir(parents=True)
     (target / "conductor/active" / session).write_text("WISE CONDUCTOR c1: invariants\n")

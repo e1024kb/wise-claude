@@ -197,7 +197,7 @@ def readonly_launcher_rehearsal(tmp_path):
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     env.pop("WISE_PLUGIN_ROOT", None)
-    launcher = tmp_path / ".local/share/wise/bin/wise-engine"
+    launcher = tmp_path / ".wise/bin/wise-engine"
 
     def invoke(*args):
         result = subprocess.run(

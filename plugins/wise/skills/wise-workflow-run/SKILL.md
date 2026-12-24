@@ -37,7 +37,7 @@ with a server prefix. Errors return `{"error":{code,message,...}}`.
 ## Arguments
 
 `$ARGUMENTS`: first token is the workflow name (empty: run
-`"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs`, pick with
+`"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs`, pick with
 AskUserQuestion plus Abort). Remaining tokens fill the declared inputs
 in order; the last declared input absorbs the rest of the line. Skip the
 `implement_minutes` input: no token fills it, and pre-flight asks it.
@@ -123,7 +123,7 @@ The main harness still owns the interaction. Pass the completed answers to
 - `WORKFLOW_NOT_FOUND`: say so, stop.
 - `WORKFLOW_INVALID`: list `path: message (hint)` and stop. A v1
   definition must be imported with
-  `"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" migrate <path>`.
+  `"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" migrate <path>`.
   Review the dry-run output, then use `--write` to retain a `.v1.bak`
   backup. Compile the result before starting a fresh v2 run. Never
   execute a v1 definition through a fallback conductor.
@@ -307,7 +307,7 @@ Ticket ids are markdown links when a URL is known.
 Compact table from the collected events: step | verdict | harness, model
 and effort (from `step.started`; `-` when the step ran without an effort
 flag) | tokens, then the run totals, then
-`"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" report <run_id>` for usage
+`"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" report <run_id>` for usage
 by pool and harness plus per-step verdicts and unit summaries.
 On `run.failed`: print `status` and `error` from `wise_status
 {run_id}`. Explain that resume continues pending/interrupted work but does not

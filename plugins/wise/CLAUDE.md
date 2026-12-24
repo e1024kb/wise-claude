@@ -247,8 +247,8 @@ plugins/wise/
 │   └── tests/                      # pytest suite; just check includes Ruff and mypy
 ├── hooks/                          # the four sanctioned hooks (see CONTRIBUTING §2.4)
 │   ├── hooks.json                  # auto-discovered; registers the four hooks
-│   ├── comm.sh                     # Wise messaging push path (off by default: the root pointer test and one file test in bash, then exit; stdlib-only hookcli.py; exit 0)
-│   ├── conductor-invariants.sh     # SessionStart → the invariants of a conductor session (bash only; the root pointer test and one directory test, then exit; keyed by session id; WISE_CONDUCTOR_HOOK=off opts out)
+│   ├── comm.sh                     # Wise messaging push path (off by default: it reads the Wise root and tests one file in bash, then exit; stdlib-only hookcli.py; exit 0)
+│   ├── conductor-invariants.sh     # SessionStart → the invariants of a conductor session (bash only; it reads the Wise root and tests one directory, then exit; keyed by session id; WISE_CONDUCTOR_HOOK=off opts out)
 │   ├── session-end-ingest.sh       # SessionEnd → insights.py ingest (stdlib-only, exit 0, no LLM)
 │   └── session-start-style.sh      # SessionStart/SubagentStart → fixed ASD-STE100 context (bash only, exit 0, WISE_STE=off opts out)
 ├── output-styles/
@@ -425,9 +425,9 @@ one-liners below are the rule, not the argument for it.
   write elsewhere — with these narrow exceptions:
   (a) the init registry, see below;
   (b) workflow run state, which is per-workspace by design and lives
-  under `~/.local/share/wise/runs/<cwd-slug>/` (off-tree, off
+  under `~/.wise/runs/<cwd-slug>/` (off-tree, off
   `.claude/**`; old ended runs are pruned beyond `WISE_RUN_HISTORY_CAP`); and
-  (c) the **insights store** under `~/.local/share/wise/insights/`
+  (c) the **insights store** under `~/.wise/insights/`
   (`ledger.jsonl` + `candidates.json` + `decisions.json` +
   `skill-backups/<ts>/<name>/` + `snapshots/<ts>/{index,skills}/`), the
   self-improvement loop's per-user state. `decisions.json` records
@@ -437,13 +437,13 @@ one-liners below are the rule, not the argument for it.
   `/wise-insights-reset` restore points (reversible cleanup); `purge
   --yes` is the only irreversible wipe; and
   (d) the **report handoff store** under
-  `~/.local/share/wise/reports/<cwd-slug>/` — output of the report
+  `~/.wise/reports/<cwd-slug>/` — output of the report
   pass (`/wise-report --save` today; any `SAVE=yes` caller of
   `references/report-pass.md`), a per-workspace sibling of the runs
   tree (same slug, same XDG rules), kept off-tree for the same
   reasons as run state; and
   (e) the **session profile store** under
-  `~/.local/share/wise/profile/<session-id>` — one word
+  `~/.wise/profile/<session-id>` — one word
   (`low|medium|max`) written atomically by `/wise-profile`
   (`wise-helpers.py profile-set`), read via
   `references/profile-read.md` / `profile-get` with silent degradation
@@ -451,14 +451,14 @@ one-liners below are the rule, not the argument for it.
   GC'd opportunistically (files from sessions older than 30 days) on
   each write. Routed through `wise_data_root()` (engine: `paths.py`).
   (f) the **conductor store** under
-  `~/.local/share/wise/conductor/<cwd-slug>/`: one
+  `~/.wise/conductor/<cwd-slug>/`: one
   `<conductor-id>/state.json` per conductor (setup, `ticket-auto`
   answers, ledger, invariants) and `project.json` (per-project rules),
   written by `wise-helpers.py conductor` through `wise_data_root()`. Its
-  sibling `~/.local/share/wise/conductor/active/<session-id>` holds the
+  sibling `~/.wise/conductor/active/<session-id>` holds the
   invariant text that `hooks/conductor-invariants.sh` prints for that
   conductor session.
-  (g) the **message hub store** under `~/.local/share/wise/hub/`
+  (g) the **message hub store** under `~/.wise/hub/`
   (`hub.db`, `settings.json`, the `enabled` marker), with the socket,
   lock and log of `wise-hubd` beside the engine daemon's. Written only
   by the hub and by `engine.sh comm on|off|set`, through
@@ -473,16 +473,19 @@ one-liners below are the rule, not the argument for it.
   outside Claude Code), `plugin_data_root()` falls back to
   `$WISE_DATA_DIR` then `wise_data_root()`; under Claude Code the
   Claude vars win, unchanged.
-- **One Wise root, selected by the user.** `wise_data_root()` resolves
-  `WISE_HOME`, then the pointer file `<default root>/root`, then the default
-  root. Each `~/.local/share/wise` path in this file is the default of that
-  root. A selected root wins over `${CLAUDE_PLUGIN_DATA}` and `WISE_DATA_DIR`
-  in `plugin_data_root()`, and it holds the launcher, `installations.json`,
+- **One Wise root, `~/.wise` by default, selected by the user.**
+  `wise_data_root()` resolves `WISE_HOME`, then `$XDG_DATA_HOME/wise`, then
+  the pointer file `~/.wise/root`, then `~/.wise`. The old default
+  `~/.local/share/wise` serves only while `~/.wise` does not exist;
+  `/wise-init` moves it (`root set --move`). A root from `WISE_HOME` or the
+  pointer wins over `${CLAUDE_PLUGIN_DATA}` and `WISE_DATA_DIR` in
+  `plugin_data_root()`. The root holds the launcher, `installations.json`,
   the init registry (`home_root()`) and `engine.json` (`config_file()`).
-  `wise-helpers.py root show|check|set|reset` (`engine/wise_engine/root.py`,
-  standard library only) is the one writer of the pointer. The two bash hooks
-  and `hub/hookcli.py` hold a copy of the resolution rule: change the rule in
-  each copy. Wise cannot move the plugin code, Python or a provider CLI.
+  `wise-helpers.py root show|path|check|set|reset`
+  (`engine/wise_engine/root.py`, standard library only) is the one writer of
+  the pointer. The two bash hooks and `hub/hookcli.py` hold a copy of the
+  resolution rule: change the rule in each copy. Wise cannot move the plugin
+  code, Python or a provider CLI.
 - **Init registry — the one file we write inside `${CLAUDE_PLUGIN_ROOT}`.**
   `/wise-init` caches probe results at
   `${CLAUDE_PLUGIN_ROOT}/.wise-init-registry.yaml`. It lives in the
@@ -582,7 +585,7 @@ one-liners below are the rule, not the argument for it.
   alias) or `/wise:wise-workflow-run` (canonical namespaced). There
   is no translation layer. Rename the dir → rename the command; do
   both in the same commit, and flag the change as breaking.
-- **Workflow run state lives under `~/.local/share/wise/runs/<cwd-slug>/<run-ulid>/`**
+- **Workflow run state lives under `~/.wise/runs/<cwd-slug>/<run-ulid>/`**
   (honours `XDG_DATA_HOME`). Per-workspace scoping is preserved via
   the `<cwd-slug>` segment. Why off the project tree: Claude Code's
   sensitive-path heuristic flags `.claude/**` paths; putting state in

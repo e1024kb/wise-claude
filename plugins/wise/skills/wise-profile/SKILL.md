@@ -109,7 +109,7 @@ sid="${CLAUDE_CODE_SESSION_ID:-${WISE_SESSION_ID:-}}"
 # Same token rule as wise_engine.profile.profile_safe_sid():
 case "$sid" in ""|.|..|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) sid= ;; esac
 [ -n "$sid" ] || { echo "Cannot resolve a session id — run /wise-init to install python3, then retry."; exit 1; }
-d="${XDG_DATA_HOME:-$HOME/.local/share}/wise/profile"
+d="${WISE_HOME:-$HOME/.wise}/profile"
 mkdir -p "$d"
 printf '%s\n' "<level>" > "$d/$sid.tmp.$$" && mv "$d/$sid.tmp.$$" "$d/$sid"
 ```

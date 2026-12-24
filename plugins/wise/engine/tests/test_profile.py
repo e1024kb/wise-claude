@@ -120,4 +120,4 @@ def test_labels_and_paths():
         runs_root_for_cwd({"env": {"XDG_DATA_HOME": "/x"}, "home": "/h", "cwd": "/a/b"})
         == "/x/wise/runs/-a-b"
     )
-    assert profile_dir({"env": {}, "home": "/h"}) == "/h/.local/share/wise/profile"
+    assert profile_dir({"env": {}, "home": "/h"}) == "/h/.wise/profile"

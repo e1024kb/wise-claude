@@ -5187,7 +5187,7 @@ def test_default_roots():
     for env, expected in [
         ({"CLAUDE_PLUGIN_DATA": "/c"}, "/c"),
         ({"WISE_DATA_DIR": "/w"}, "/w"),
-        ({}, "/h/.local/share/wise"),
+        ({}, "/h/.wise"),
     ]:
         assert default_roots(env=env, home="/h")["user_root"] == expected + "/workflows/definitions"
 

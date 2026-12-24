@@ -51,8 +51,8 @@ Run the init check in `${WISE_PLUGIN_ROOT}/references/init-check.md`,
 then read canonical roots and existing definitions:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" definition-roots
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" definition-roots
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" list-defs
 ```
 
 Derive a short valid name from the prompt unless explicitly supplied. If a derived
@@ -107,7 +107,7 @@ proceed directly to tuning. This is an informational preview, not a question.
 Read the current catalog; never hardcode provider, model or effort options:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" models
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" models
 ```
 
 Visit model-executing steps in the displayed order. For each step, complete these
@@ -165,7 +165,7 @@ blocks. Do not make unrelated files or invoke skill-creator.
 Compile a temporary candidate through the same public engine:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" compile-check <candidate.yaml>
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" compile-check <candidate.yaml>
 ```
 
 Fix every error, relay relevant warnings, and remove the temporary

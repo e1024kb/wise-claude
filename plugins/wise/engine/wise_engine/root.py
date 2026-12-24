@@ -1,7 +1,7 @@
 """The Wise root: the one folder where Wise puts all that it writes.
 
 The folder holds the launcher, the Python environment, the settings, the run
-state and the data of each feature. The default is `~/.local/share/wise`. A user
+state and the data of each feature. The default is `~/.wise`. A user
 on a managed machine can select a folder where programs are permitted to run.
 
 Standard library only: `/wise-init` runs this before the Python environment exists.
@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .paths import ROOT_POINTER, ROOT_VAR, configured_root, default_root
+from .paths import ROOT_POINTER, ROOT_VAR, preferred_root, root_source, wise_data_root
 
 # A unix socket path has a limit of about 104 bytes on macOS and 108 on Linux.
 SOCKET_PATH_LIMIT = 100
@@ -41,18 +41,15 @@ def _values(env: Mapping[str, str] | None) -> Mapping[str, str]:
 
 
 def show(env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """The root and where it comes from: `env`, `pointer`, `default` or `legacy`.
+
+    `legacy` is the old default `~/.local/share/wise`. `/wise-init` moves it to `~/.wise`.
+    """
     values = _values(env)
-    default = default_root(values)
-    selected = configured_root(values)
-    if (values.get(ROOT_VAR) or "").strip():
-        source = "env"
-    elif selected is not None:
-        source = "pointer"
-    else:
-        source = "default"
+    default = preferred_root(values)
     return {
-        "root": str(selected or default),
-        "source": source,
+        "root": str(wise_data_root(values)),
+        "source": root_source(values),
         "default": str(default),
         "pointer": str(default / ROOT_POINTER),
     }
@@ -95,15 +92,23 @@ def check(path: str | Path, env: Mapping[str, str] | None = None) -> list[str]:
             f"the path is too long for a unix socket ({longest} bytes,"
             f" the limit is {SOCKET_PATH_LIMIT}): select a shorter path"
         )
+    # The check leaves no folder: an empty `~/.wise` ends the use of the old default.
+    made = [p for p in (folder, *folder.parents) if not p.exists()]
     try:
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=folder, prefix=".wise-root-check-"):
             pass
+        problem = _runs_program(folder)
+        if problem:
+            errors.append(problem)
     except OSError as error:
-        return [*errors, f"{folder} is not writable: {error}"]
-    problem = _runs_program(folder)
-    if problem:
-        errors.append(problem)
+        errors.append(f"{folder} is not writable: {error}")
+    finally:
+        for created in made:
+            try:
+                created.rmdir()
+            except OSError:
+                break
     return errors
 
 
@@ -159,16 +164,20 @@ def set_root(
 ) -> dict[str, Any]:
     """Select the Wise root. The default path removes the pointer."""
     values = _values(env)
-    if (values.get(ROOT_VAR) or "").strip():
+    if root_source(values) == "env":
         raise RootError(
-            f"{ROOT_VAR} is set in the environment and wins over a stored root: change it there"
+            f"{ROOT_VAR} or XDG_DATA_HOME is set in the environment and wins over a stored"
+            " root: change it there"
         )
+    # Read the present root first: the check makes the new folder, and an existing
+    # `~/.wise` ends the use of the old default.
+    old = wise_data_root(values)
     errors = check(path, values)
     if errors:
         raise RootError("; ".join(errors))
     new = Path(str(path).strip()).expanduser().absolute()
-    default = default_root(values)
-    old = configured_root(values) or default
+    new.mkdir(parents=True, exist_ok=True)
+    default = preferred_root(values)
     result: dict[str, Any] = {"root": str(new), "previous": str(old), "moved": [], "kept": []}
     if new == old:
         return result
@@ -188,14 +197,19 @@ def cli(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wise-helpers.py root", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("show", help="print the Wise root and where it comes from")
+    commands.add_parser("path", help="print only the path of the Wise root")
     for name, text in (("check", "test a folder"), ("set", "select the Wise root")):
         command = commands.add_parser(name, help=text)
         command.add_argument("path")
     commands.choices["set"].add_argument(
         "--move", action="store_true", help="move the data of the present root to the new one"
     )
-    commands.add_parser("reset", help="go back to the default root")
+    reset = commands.add_parser("reset", help="go back to the default root, ~/.wise")
+    reset.add_argument("--move", action="store_true", help="move the data to ~/.wise")
     args = parser.parse_args(argv)
+    if args.command == "path":
+        print(wise_data_root(_values(env)))
+        return 0
     try:
         if args.command == "show":
             out: Any = show(env)
@@ -205,7 +219,7 @@ def cli(argv: list[str], env: Mapping[str, str] | None = None) -> int:
         elif args.command == "set":
             out = set_root(args.path, env, args.move)
         else:
-            out = set_root(default_root(_values(env)), env)
+            out = set_root(preferred_root(_values(env)), env, args.move)
     except RootError as error:
         print(f"root: {error}", file=sys.stderr)
         return 1

@@ -403,7 +403,7 @@ async def test_path_helpers_locks_and_rotation(root):
     paths = daemon_paths(env={"XDG_DATA_HOME": root, "XDG_RUNTIME_DIR": root + "/runtime"})
     assert paths.data_root == root + "/wise"
     assert paths.socket_path == root + "/runtime/wise/engined.sock"
-    assert daemon_paths(env={}, home=root).data_root == root + "/.local/share/wise"
+    assert daemon_paths(env={}, home=root).data_root == root + "/.wise"
     lock = root + "/lock"
     Path(lock).write_text("garbage")
     acquire_lock(lock)

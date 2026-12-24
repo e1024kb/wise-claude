@@ -21,7 +21,7 @@ HOST = os.environ.get("WISE_HOST", "")
 CONFIG = None
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ENGINE_ROOT))
-from wise_engine.paths import home_root  # noqa: E402  (standard library only)
+from wise_engine.paths import LEGACY_ROOT, home_root, root_source  # noqa: E402  (standard library only)
 
 REGISTRY_PATH = home_root(Path.home()) / "init" / f"{HOST}.json"
 REGISTRY_VERSION = 3
@@ -236,6 +236,10 @@ def cmd_check() -> int:
         return 2
     if data.get("version") != REGISTRY_VERSION:
         print("INIT:stale:runtime-schema")
+        return 2
+    if REGISTRY_PATH.parent.parent == Path.home() / LEGACY_ROOT and root_source() == "legacy":
+        # The install is in the old default folder. /wise-init moves it to ~/.wise.
+        print("INIT:stale:root")
         return 2
     deps = data.get("deps")
     if not isinstance(deps, dict):

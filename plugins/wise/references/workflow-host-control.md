@@ -30,12 +30,19 @@ servers, credentials or settings. `--config /absolute/config` selects a custom
 profile; pass it when the host's custom location is not already selected by
 `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. Retain it for init registry checks.
 
-The stable launcher is `$HOME/.local/share/wise/bin/wise-engine`. The user can
-select another Wise root with `/wise-init`. When the file
-`$HOME/.local/share/wise/root` exists, its first line is the Wise root: use
-`<root>/` in place of `$HOME/.local/share/wise/` in each path that a skill or a
-reference names, the launcher included. `WISE_HOME` in the environment wins over
-that file. Registration
+The stable launcher is `<Wise root>/bin/wise-engine`. The Wise root is
+`$HOME/.wise` by default, and each skill and reference writes paths with that
+default. Resolve the root in this order and use it in place of `$HOME/.wise/`
+in each path that a skill or a reference names, the launcher included:
+
+1. `WISE_HOME` in the environment.
+2. The first line of the file `$HOME/.wise/root`, when the file exists. The user
+   selected that root with `/wise-init`.
+3. `$HOME/.wise`.
+4. The old default `$HOME/.local/share/wise`, only while `$HOME/.wise` does not
+   exist. Tell the user once that `/wise-init` moves it.
+
+`python3 <plugin root>/scripts/wise-helpers.py root path` prints the root. Registration
 stores that resolved absolute path, an argument array containing
 `--wise-host <host> mcp`, and the selected interpreter as `WISE_PYTHON` plus the conductor as `WISE_HOST`.
 Codex can filter the parent environment, so interpreter selection must
@@ -46,7 +53,7 @@ in place. A transaction path is returned on changes; `host-rollback <transaction
 restores exact previous bytes only if no file changed afterward.
 
 Each host has its own installation binding in
-`$HOME/.local/share/wise/installations.json`. At the start of each workflow
+`$HOME/.wise/installations.json`. At the start of each workflow
 skill, resolve the loaded skill root and run its engine's `refresh-host --host
 <host> --plugin-root <loaded-root>`. This refreshes an existing owned registration
 after a plugin upgrade or relocation, including versioned Codex and Grok
@@ -104,9 +111,9 @@ selected, retain that same profile rather than writing the default host config.
 Set the actual host explicitly on every skill shell invocation, for example:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host codex install-root
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host codex definition-roots
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host codex preflight workflow-name
+"$HOME/.wise/bin/wise-engine" --wise-host codex install-root
+"$HOME/.wise/bin/wise-engine" --wise-host codex definition-roots
+"$HOME/.wise/bin/wise-engine" --wise-host codex preflight workflow-name
 ```
 
 `install-root` returns the selected install for reading bundled references and
@@ -154,7 +161,7 @@ neither route is usable, use the main-harness text fallback below. Do not open a
 from a GUI or CLI skill. For an explicitly requested standalone CLI test only:
 
 ```bash
-"$HOME/.local/share/wise/bin/wise-engine" --wise-host "$WISE_HOST" \
+"$HOME/.wise/bin/wise-engine" --wise-host "$WISE_HOST" \
   preflight <workflow> --cwd <absolute-cwd> --interactive
 ```
 

@@ -37,7 +37,7 @@ def test_clean_env_routes_only_requested_secrets(monkeypatch: pytest.MonkeyPatch
     expected = {name: parent[name] for name in PASSTHROUGH_VARS}
     expected["XDG_DATA_HOME"] = "/xdg"
     assert clean_env(parent=parent) == expected
-    assert len(PASSTHROUGH_VARS) == 25
+    assert len(PASSTHROUGH_VARS) == 26
     assert "GH_TOKEN" not in PASSTHROUGH_VARS
     assert clean_env(parent={}) == {}
     assert clean_env(parent={"HOME": None}) == {}

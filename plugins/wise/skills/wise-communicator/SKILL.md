@@ -31,7 +31,7 @@ questions in autonomous or otherwise prompt-free procedures.
 Read [the communicator reference](../../references/communicator.md) first.
 It holds the rules, the addresses and the tools. This skill does not repeat it.
 
-The command line of the hub is `bash "$HOME/.local/share/wise/bin/wise-engine" comm <command>`
+The command line of the hub is `bash "$HOME/.wise/bin/wise-engine" comm <command>`
 (the installed launcher; `CLAUDE_PLUGIN_ROOT` is not set in the host shell).
 It is named `comm` below.
 

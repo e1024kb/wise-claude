@@ -30,7 +30,7 @@ questions in autonomous or otherwise prompt-free procedures.
 
 `/wise-insights-mine` and `/wise-insights-refine` produce two kinds of artifact:
 **learned skills** under `~/.claude/skills/` and an **index** under
-`~/.local/share/wise/insights/` (`ledger.jsonl`, `candidates.json`,
+`~/.wise/insights/` (`ledger.jsonl`, `candidates.json`,
 `decisions.json`). This command cleans them up **reversibly**: it snapshots
 everything it removes into `insights/snapshots/<ts>/` first, so any reset can be
 rolled back. The same command does the rollback.
@@ -115,7 +115,7 @@ user invoked the command **bare** (no scope/restore flags), present an
 ### 6. Summary
 
 State the outcome and the restore-point path. Remind the user that resets are
-reversible from `~/.local/share/wise/insights/snapshots/`, and that the
+reversible from `~/.wise/insights/snapshots/`, and that the
 irreversible "destroy everything including snapshots" path is the separate
 `insights.py purge --yes` (which this command never runs).
 

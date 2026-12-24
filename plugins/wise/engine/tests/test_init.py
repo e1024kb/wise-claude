@@ -92,7 +92,7 @@ def registry(installation):
     module = module_from(installation["scripts"] / "init-registry.py", "test_init_registry")
     module.PLUGIN_ROOT = installation["plugin"]
     module.LEGACY_PATH = installation["plugin"] / ".wise-init-registry.yaml"
-    module.REGISTRY_PATH = installation["plugin"].parent / ".local/share/wise/init/codex.json"
+    module.REGISTRY_PATH = installation["plugin"].parent / ".wise/init/codex.json"
     return module
 
 
@@ -292,7 +292,7 @@ def test_legacy_cache_is_read_only_and_preserves_history(installation):
         assert result["history"] == legacy["history"]
         assert all(result["deps"][name]["skipped"] for name in ("drive", "figma", "linear"))
         assert json.loads(reg.LEGACY_PATH.read_text()) == legacy
-        assert reg.REGISTRY_PATH.is_relative_to(installation["plugin"].parent / ".local/share/wise")
+        assert reg.REGISTRY_PATH.is_relative_to(installation["plugin"].parent / ".wise")
     finally:
         installation["plugin"].chmod(0o755)
         reg.LEGACY_PATH.chmod(0o644)
@@ -318,13 +318,13 @@ def test_each_conductor_owns_its_registry(installation, host):
     check = call(installation, "init-registry.py", "--host", host, "check")
     assert check.returncode == 0, check.stdout + check.stderr
     path = call(installation, "init-registry.py", "--host", host, "path").stdout.strip()
-    assert path.endswith(f"/wise/init/{host}.json")
+    assert path.endswith(f"/.wise/init/{host}.json")
 
 
 def test_runtime_bootstrap_without_host_does_not_write_registry(installation):
     result = call(installation, "bootstrap-deps.sh", env={"WISE_HOST": ""})
     assert result.returncode == 0 and "registry refresh failed" not in result.stderr
-    assert not (installation["plugin"].parent / ".local/share/wise/init").exists()
+    assert not (installation["plugin"].parent / ".wise/init").exists()
 
 
 def test_foreign_plugin_marker_and_changed_launcher_are_stale(installation):
@@ -334,6 +334,6 @@ def test_foreign_plugin_marker_and_changed_launcher_are_stale(installation):
     reg.save_registry(data | {"plugin_root": str(installation["plugin"].parent)})
     assert call(installation, "init-registry.py", "check").stdout == "INIT:stale:host-ownership\n"
     reg.save_registry(data)
-    launcher = installation["plugin"].parent / ".local/share/wise/launcher.py"
+    launcher = installation["plugin"].parent / ".wise/launcher.py"
     launcher.write_text(launcher.read_text() + "\n")
     assert call(installation, "init-registry.py", "check").stdout == "INIT:stale:registration\n"

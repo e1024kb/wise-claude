@@ -200,7 +200,7 @@ def test_stale_boundaries_annotations_and_corrupt_files(tmp_path):
 def test_insights_hook_paths_work_without_site_packages(tmp_path):
     script = PLUGIN_ROOT / "scripts/insights.py"
     for override, expected in (
-        ({}, tmp_path / ".local/share/wise/insights"),
+        ({}, tmp_path / ".wise/insights"),
         ({"XDG_DATA_HOME": str(tmp_path / "xdg")}, tmp_path / "xdg/wise/insights"),
     ):
         env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], **override}
