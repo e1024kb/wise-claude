@@ -189,6 +189,29 @@ def test_a_move_takes_the_data_and_leaves_what_is_built_again(env, tmp_path):
     ]
 
 
+def test_a_move_that_stops_leaves_no_incomplete_entry(env, tmp_path, monkeypatch):
+    import shutil
+
+    old = tmp_path / "apps/old"
+    root.set_root(old, env)
+    (old / "runs/a").mkdir(parents=True)
+    new = tmp_path / "apps/wise"
+    real = shutil.move
+
+    def stops(source, target):
+        Path(target).mkdir()
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shutil, "move", stops)
+    with pytest.raises(OSError):
+        root.set_root(new, env, move=True)
+    # The old root still serves, and the new one has no entry with the name `runs`.
+    assert paths.wise_data_root(env) == old and not (new / "runs").exists()
+    monkeypatch.setattr(shutil, "move", real)
+    assert root.set_root(new, env, move=True)["moved"] == ["runs"]
+    assert (new / "runs/a").is_dir() and [p.name for p in new.iterdir()] == ["runs"]
+
+
 def test_a_move_stops_when_a_daemon_runs(env, tmp_path, monkeypatch):
     monkeypatch.setattr(root, "running_daemons", lambda _root, _env=None: ["engined"])
     with pytest.raises(root.RootError, match="engined still runs"):

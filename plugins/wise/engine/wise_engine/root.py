@@ -46,6 +46,7 @@ NOT_MOVED = (
 )
 NOT_MOVED_SUFFIXES = (".sock", ".lock", ".log", ".log.1")
 DAEMON_SOCKETS = ("engined.sock", "hubd.sock")
+MOVING_PREFIX = ".wise-moving-"
 
 
 class RootError(ValueError):
@@ -154,7 +155,12 @@ def running_daemons(root: Path, env: Mapping[str, str] | None = None) -> list[st
 
 
 def _movable(entry: Path) -> bool:
-    return entry.name not in NOT_MOVED and not entry.name.endswith(NOT_MOVED_SUFFIXES)
+    name = entry.name
+    return (
+        name not in NOT_MOVED
+        and not name.endswith(NOT_MOVED_SUFFIXES)
+        and not name.startswith(MOVING_PREFIX)
+    )
 
 
 def move_data(old: Path, new: Path) -> dict[str, list[str]]:
@@ -169,7 +175,15 @@ def move_data(old: Path, new: Path) -> dict[str, list[str]]:
         if (new / entry.name).exists():
             kept.append(entry.name)
             continue
-        shutil.move(str(entry), str(new / entry.name))
+        # Move under a temporary name. A move to another disk copies first: a copy
+        # that stops in the middle then never has the name of the entry.
+        partial = new / f"{MOVING_PREFIX}{entry.name}"
+        if partial.is_dir() and not partial.is_symlink():
+            shutil.rmtree(partial)
+        else:
+            partial.unlink(missing_ok=True)
+        shutil.move(str(entry), str(partial))
+        os.replace(partial, new / entry.name)
         moved.append(entry.name)
     return {"moved": moved, "kept": kept}
 
@@ -250,7 +264,7 @@ def cli(argv: list[str], env: Mapping[str, str] | None = None) -> int:
             out = set_root(args.path, env, args.move)
         else:
             out = set_root(preferred_root(_values(env)), env, args.move)
-    except RootError as error:
+    except (RootError, OSError) as error:
         print(f"root: {error}", file=sys.stderr)
         return 1
     print(json.dumps(out, indent=2, sort_keys=True))

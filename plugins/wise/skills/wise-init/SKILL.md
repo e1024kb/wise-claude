@@ -110,9 +110,12 @@ When the answer is not the present root, migrate:
 4. Continue with step 3. It builds the Python environment and the launcher in the
    new root and registers this host again.
 5. After step 3 passes, tell the user that the old folder still holds its Python
-   environment and launcher. The user can delete the old folder after
-   `/wise-init` ran in each other host (Codex, Grok): those hosts use the old
-   launcher until then.
+   environment and launcher. Those hosts that did not run `/wise-init` yet
+   (Codex, Grok) use the old launcher until then.
+   WARNING: Do not tell the user to delete the old folder while `kept` has an
+   entry: that data is only in the old folder. With an empty `kept`, the user
+   can delete the old folder after `/wise-init` ran in each other host. Never
+   delete it yourself.
 
 Tell the user these limits once:
 
