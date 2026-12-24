@@ -269,6 +269,13 @@ If a person (not a bot, not your own login) left a comment or a
 review after the start time of step 1, do not start the run. Stop
 with `SHIP: needs-human pr=<url> reason="<login> commented on the PR"`.
 
+Do the same read one more time immediately after the run started. A
+comment can arrive between the first read and the start, and the
+engine does not see that interval. The engine needs two stable passes,
+one minute apart, before it merges, so this second read comes before
+any merge. If it finds such a comment, cancel the run (`wise_cancel`)
+and stop with the same `SHIP: needs-human` line.
+
 The engine does the watch: it polls CI and each review bot that the
 repo runs, reviews each new head locally with the 3-lens team, fixes
 what they raise, pushes, and merges when the PR is green, reviewed and
@@ -307,12 +314,20 @@ missing approval. Another cause shows when one of these is true:
 - The text after `merge blocked:` names something else: a conflict, a
   head commit that does not match, a merge queue, a required check, an
   authentication or network error.
-- `gh pr view --json mergeable` gives `CONFLICTING`.
+- `gh pr view --json mergeable,mergeStateStatus,isDraft` gives
+  `CONFLICTING`, a `mergeStateStatus` other than `BLOCKED`, or a draft.
 - `gh pr checks` shows a check that is not green.
+- The PR has a review thread that is not resolved.
+- You cannot read one of these values.
 
-Then the outcome is `needs-human` with the row's reason. In each case,
-print the text after `merge blocked:` in the summary, so the user can
-see what GitHub said.
+Then the outcome is `needs-human` with the row's reason. In doubt,
+use `needs-human`: a wrong `waiting-approval` tells the user to wait
+for a person when something else is broken. GitHub's refusal text is
+often generic ("the base branch policy prohibits the merge"), so the
+text alone does not prove the cause. `REVIEW_REQUIRED` is GitHub's own
+statement that an approval is missing, and the checks above rule out
+the other usual causes. In each case, print the text after
+`merge blocked:` in the summary, so the user can see what GitHub said.
 
 For `waiting-approval`, say it in plain words before the final line:
 the PR is green, all checks passed, the review comments are handled,
