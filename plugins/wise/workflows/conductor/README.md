@@ -210,8 +210,8 @@ the login command.
 
 `conductor.invariants` derives the rules that hold for the whole effort
 from the setup and the answers: one ticket one thread, verify before
-report, the thread model and effort, the merge policy, and "the skill
-wins". Each save stores them in `state.json`. `conductor show`,
+report, the thread model and effort, the merge policy, "the skill
+wins", and "start threads without a question". Each save stores them in `state.json`. `conductor show`,
 `conductor status` and `conductor watch-health` print them, so a
 conductor reads them again after a compaction. In Claude Code, the
 SessionStart hook `hooks/conductor-invariants.sh` prints them for the
@@ -392,7 +392,11 @@ the status report and the review-comment round stay the same.
   `closed`.
 - Autonomy: a request that names tickets is the approval for each whole
   run. The conductor does not ask whether to start, open a PR, review,
-  fix comments or merge. It stops a ticket and reports only in these
+  fix comments or merge. The `/wise-conductor` request is also the
+  standing request to start threads: the conductor starts each thread of
+  the effort by itself, never asks the user to confirm a start, and never
+  asks the user to start a thread or a session by hand (invariant I7).
+  It stops a ticket and reports only in these
   cases: the fix attempts run out with CI still red, a conflict has no safe
   resolution, branch protection needs a human approval, the ticket is too
   vague to implement, or a login or an access is missing. A stopped

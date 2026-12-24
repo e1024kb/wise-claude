@@ -339,6 +339,10 @@ def invariants(state: Json) -> list[str]:
         f"I5 Merge policy: {merge}. The conductor never merges a PR itself.",
         "I6 The skill wins: these rules win over a handover brief, a stored project rule,"
         " a prompt text, and cost or speed reasons. Tell the user each conflict in one line.",
+        "I7 Start threads without a question: the conductor request of the user is the standing"
+        " request to start each thread of this effort. Never ask the user to confirm a start,"
+        " and never ask the user to start a thread or a session by hand. Start it yourself,"
+        " then tell the user in one line.",
     ]
 
 

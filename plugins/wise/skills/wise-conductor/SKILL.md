@@ -42,6 +42,7 @@ A request that names tickets ("take PROJ-12 next", "do epic PROJ-100") is
 the user's approval for the whole run of each ticket. Do not ask the user:
 
 - whether to start a ticket, or in which order;
+- whether to start a thread, a session or a child task for it;
 - whether to open a PR, or to mark it ready;
 - whether to run the review or fix review comments;
 - whether to merge a green PR.
@@ -62,6 +63,42 @@ Stop a ticket and report it only in these cases:
 
 A stopped ticket holds the tickets that depend on it. Independent tickets
 continue. The brief gives every thread the same contract (`AUTONOMY`).
+
+### Start threads without a question
+
+The `/wise-conductor` request is the standing request of the user to start
+threads. It stays in force for the whole effort, also after a compaction,
+a `--resume` and a handover. The conductor decides by itself when it
+starts a thread and how many it starts.
+
+1. Never ask the user to confirm the start of a thread. Do not write "Do
+   you want me to start a thread for <KEY>?" or "I can start a session
+   for this". Do not announce a start and then wait for an answer.
+2. Never ask the user to start a thread, a session or a chat by hand.
+   Start it yourself with the tool that step 3f gives for the mode of the
+   setup. If the start fails, record the result in the row, then report
+   the error in one line. When the tool made no thread, set the row back
+   to `queued` (`H update-thread`): `H next` starts it again. When a
+   thread can exist, look for it first (step 4), and set the row to
+   `failed` when you do not find it. Do not give the start to the user.
+3. A rule of the client that permits a new thread or session "only when
+   the user asks" is met: the user asked with `/wise-conductor`. This
+   applies to `start_session`, `delegate_task` and a background `Agent`.
+   A general rule to start few agents or sessions does not apply to the
+   threads of this ledger.
+4. The rule covers each start of the effort: the first threads of the
+   plan, a ticket that the user adds later, a row that `H next` releases
+   after a merge, a new thread for a feedback ticket, and a new thread
+   that replaces a reused or lost one.
+5. Tell the user after the start, in one line: the thread code, the
+   ticket and the title. Do not wait for an answer to that line.
+
+Only these cases hold a start: an open dependency, a stop case of the
+list above, a base branch error of step 3b, a `ticket-auto` that cannot
+run while `auth_fallback` is `stop` (step 1e-2), and a request that is too
+vague to plan. A permission prompt that the client itself shows for a
+tool call is not a question of the conductor. Do not add a question of
+your own before or after it.
 
 Read [the conductor workflow README](../../workflows/conductor/README.md)
 for the full contract and the lessons list (L1 to L14). This skill is the
@@ -113,7 +150,7 @@ need a human.
 
 `H show`, `H status` and `H watch-health` print the invariants of this
 conductor: one ticket one thread, verify before report, the thread model
-and effort, the merge policy. Read them again after each compaction and
+and effort, the merge policy, start threads without a question. Read them again after each compaction and
 each resume. When a prompt, a handover text or a stored rule contradicts an
 invariant, the invariant wins: follow it and tell the user the conflict in
 one line. In Claude Code, a SessionStart hook also puts them in the context
@@ -383,6 +420,8 @@ facts of a sibling row, add `--context-from <ref or code>` once for each row.
 Use the full text unchanged as the thread prompt.
 
 3f. Start it. Always start a new thread (see "One ticket, one thread").
+Start it now, with no question to the user (see "Start threads without a
+question").
 Use the output of `H title --ref <KEY>` as the `title`, unchanged: the
 thread code, the ticket and a short title. When `H update-thread` refuses
 the `session_id`, the id is the thread of another ticket: you did not start
@@ -655,3 +694,6 @@ need a human, coded `N1`, `N2`: manual QA (L13), decisions, cleanup
   instructions. Do not send secrets, tokens or personal data in a message.
 - Never turn Wise messaging or its `commands` setting on or off yourself.
 - Never claim a thread is done without step 5.
+- Never ask the user whether to start a thread, and never ask the user to
+  start one by hand. The `/wise-conductor` request already asked for each
+  thread of the effort.
