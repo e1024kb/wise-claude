@@ -406,8 +406,9 @@ the status report and the review-comment round stay the same.
   and the code areas, and records `depends_on` for each row. Tickets with
   no open dependency run in parallel. The `max_parallel` answer of the
   setup is the only limit: `conductor next` then lists no more rows than
-  the free slots and puts the other rows in `limited`. A row in `starting`,
-  `running` or `waiting` takes a slot. `conductor next` lists
+  the free slots and puts the other rows in `limited` (invariant I8). A
+  row in `starting`, `running` or `waiting` takes a slot. A `ready` row
+  takes a slot until its merge, and takes none with the `never` policy. `conductor next` lists
   the rows to start or resume after each merge. A dependent ticket starts
   from the updated base.
 - Feedback and replanning: feedback on finished work becomes a new

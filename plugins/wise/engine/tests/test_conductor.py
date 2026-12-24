@@ -1039,12 +1039,19 @@ def test_the_parallel_limit_holds_the_rows_over_the_free_slots(repo, env):
     c.update_child(state, "PROJ-1", state="running")
     c.update_child(state, "PROJ-2", state="starting")
     assert c.next_children(state)["start"] == []
-    # A ready PR waits for a human and a merged one is done: the two take no slot.
+    # A ready PR is not merged yet: its thread keeps the slot. A merged one frees it.
     c.update_child(state, "PROJ-1", state="ready")
-    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-3"]
+    assert c.next_children(state)["start"] == []
     c.update_child(state, "PROJ-2", state="merged")
-    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-3", "PROJ-4"]
+    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-3"]
     assert any(line.startswith("I8 Parallel limit: no more than 2") for line in c.invariants(state))
+
+
+def test_a_ready_pr_frees_its_slot_when_the_policy_never_merges(repo, env):
+    state = make(repo, env, max_parallel="1", merge_policy="never")
+    c.add_child(state, "ticket", "PROJ-1", base="main", state="ready")
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="queued")
+    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-2"]
 
 
 def test_a_resume_takes_a_slot_before_a_new_start(repo, env):

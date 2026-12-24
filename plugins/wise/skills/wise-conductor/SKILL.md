@@ -363,7 +363,8 @@ limit, `H next` gives no more rows in `start` and `resume` than the free
 slots, and the other rows are in `limited`. Do not start a `limited` row
 and do not ask the user about it. With a limit, add each new row as
 `queued` and start it through `H next`, a topic row and a replacement row
-too. Run `H next` again when a thread ends (`merged`, `ready`, `closed` or `failed`). Tell the user the
+too. Run `H next` again when a thread ends (`merged`, `closed`, `failed`, and `ready` with
+the `never` policy). Tell the user the
 plan in one block: the codes, the order and what waits for what.
 
 Add one row for each ticket that the user named: an epic, a story, a task
@@ -460,7 +461,8 @@ a new thread. Start one now.
 
 3g. Topic thread: use its planned row (`H update-thread --ref <label>` with
 `{"state": "starting"}`), or `H add-thread --kind topic --ref <short label>`
-when it has no row. Write the user's brief to a scratch file, then
+when it has no row. With a parallel limit, add the row as `queued` and
+start it only when `H next` gives it in `start`. Write the user's brief to a scratch file, then
 `H brief --ref <label> --brief-file <file>`, with the invite arguments of
 step 3e when messaging is on.
 Start it like 3f. No workflow applies.
@@ -498,8 +500,8 @@ again (step 1g). On each user message, thread message or tracker line:
     another thread.
   - `ready`, `closed`: verify (step 5). A merge under the `never` policy
     is a warning. A `closed` or `failed` row holds its dependents: report
-    the `blocked` rows of `H next`. With a parallel limit, the slot is
-    free now: start the rows that `H next` gives in `start` and `resume`.
+    the `blocked` rows of `H next`. With a parallel limit, run `H next`
+    and start the rows that it gives in `start` and `resume`.
   - `pr-mismatch`: the PR is not the row's (another branch, or another
     row owns it). Tell the user and fix the row's `pr` or `branch`.
   - `session-reused`: a row breaks "one ticket, one thread". Tell the user

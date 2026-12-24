@@ -168,7 +168,8 @@ SETUP_FIELDS: dict[str, tuple[tuple[str, ...] | None, str]] = {
 # Integer setup fields: (minimum, maximum).
 SETUP_RANGES = {"poll_seconds": (15, 3600), "stall_minutes": (1, 1440), "max_parallel": (0, 50)}
 # A row in one of these states has a thread that works: it takes a slot of `max_parallel`.
-# `held` and `ready` take none: a held thread is paused, and a ready PR waits for a human.
+# `held` takes none: the thread is paused. `ready` takes one while the thread still
+# waits to merge its PR. With the `never` policy the thread ended: the PR waits for a human.
 SLOT_STATES = ("starting", "running", "waiting")
 CHILD_KINDS = ("ticket", "topic")
 # `queued`: planned, not started (it waits for its dependencies).
@@ -787,7 +788,9 @@ def next_children(state: Json) -> Json:
             out["start" if child["state"] == "queued" else "resume"].append(row)
     limit = parallel_limit(state)
     if limit:
-        busy = sum(1 for c in state["children"] if c.get("state") in SLOT_STATES)
+        never = (state.get("setup") or {}).get("merge_policy") == "never"
+        slots = SLOT_STATES if never else (*SLOT_STATES, "ready")
+        busy = sum(1 for c in state["children"] if c.get("state") in slots)
         free = max(0, limit - busy)
         for key in ("resume", "start"):
             out[key], over = out[key][:free], out[key][free:]

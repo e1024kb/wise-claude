@@ -85,7 +85,7 @@ inputs:
   - name: max_parallel
     prompt: "How many threads can work at the same time? (0: no limit | 1 to 50: the conductor holds the other tickets until a thread ends)"
     default: "0"
-    validate: "^[0-9]{1,2}$"
+    validate: "^([0-9]|[1-4][0-9]|50)$"
 
 steps:
   - id: record-setup
