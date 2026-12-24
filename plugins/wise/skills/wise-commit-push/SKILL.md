@@ -13,10 +13,10 @@ description: >-
   is on the operator) and refuses `--force`, `--force-with-lease`,
   `--no-verify` entirely. Invoked as `/wise-commit-push` (bare alias)
   or `/wise:wise-commit-push` (canonical). Use whenever the user says
-  "commit and push", "ship this", "push my changes", "commit and
-  ship", "push the lint commit", or types `/wise-commit-push`. For
-  local-only commits use `/wise-commit` instead; for read-only
-  subject drafting use `/wise-commit-message`.
+  "commit and push", "push my changes", "push the lint commit", or
+  types `/wise-commit-push`. For local-only commits use `/wise-commit`
+  instead; for read-only subject drafting use `/wise-commit-message`;
+  for the full path to a merged PR ("ship it") use `/wise-ship`.
 argument-hint: ""
 allowed-tools: Bash(git:*), Read, Edit, Write, Task, AskUserQuestion
 ---

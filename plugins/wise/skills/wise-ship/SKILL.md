@@ -1,0 +1,332 @@
+---
+name: wise-ship
+description: >-
+  Ship the current branch with one command: commit every working-tree
+  change, push, create or refresh the PR, watch the PR until CI is
+  green and the review comments are handled, then merge it. When the
+  base branch needs an approval from another person, it does not merge
+  and does not bypass the rule: it stops and reports that the PR is
+  green and that the merge waits for that approval. Invoked as `/wise-ship` (bare alias) or
+  `/wise:wise-ship` (canonical). Use this skill whenever the user asks
+  for the full path from local changes to a merged PR, even when they
+  list the steps one by one: "ship it", "ship this", "commit and
+  ship", "commit, push, babysit the PR and merge when green", "get
+  this merged", "land this", "push it, make CI green, handle the PR
+  comments, then merge", or types `/wise-ship`. For a commit and a push
+  only, use `/wise-commit-push`. For an open PR that needs only the
+  watch and the merge, use `/wise-pr-watch-auto`.
+argument-hint: "[<max-fix-attempts>] [--minutes <n>]"
+allowed-tools: Read, Write, Edit, Task, AskUserQuestion, TodoWrite, Bash(git:*), Bash(gh:*), Bash(bash:*), Bash(cat:*), Bash(head:*), Bash(mkdir:*), Bash(test:*), Bash(date:*), Bash(printf:*)
+---
+
+# /wise-ship - commit, push, PR, watch, merge
+
+This skill has no model preference of its own. The commit stage runs on
+the current model and the watch stage asks harness, model and effort
+at the engine's pre-flight. Before executing, follow
+[model fallback](../../references/workflow-host-control.md#model-fallback)
+for unavailable models or delegation routes.
+
+At every skill start, identify your main/child role and the current client
+and GUI/TUI question tools, then read and follow the
+[question lifecycle](../../references/workflow-host-control.md#keep-asynchronous-questions-open).
+Keep asynchronous prompts open until answered; this rule does not authorize
+questions beyond the engine's pre-flight in this procedure.
+
+## Why this skill exists
+
+The usual end of a piece of work is one long sentence: "commit, push,
+babysit the PR, make sure that CI is green and the comments are
+handled, then merge". Each part has a wise command, but the user must
+type four of them and wait between them. `/wise-ship` runs the full
+path with one command.
+
+The skill adds no new rules. It runs the routines that the other
+commands own, in sequence:
+
+| Stage | Routine | Also used by |
+|---|---|---|
+| Commit | `skills/wise-commit/commit-routine.md` | `/wise-commit`, `/wise-commit-push` |
+| PR | `workflows/ticket-auto/prompts/ensure-pr-auto.md` | `/wise-pr-create-auto` |
+| Watch and merge | the `pr-watch` workflow | `/wise-pr-watch-auto` |
+
+Change a rule in its routine, not here. This skill owns only the
+sequence, the push of a branch that has no upstream, and the final
+report.
+
+## Arguments
+
+Read `$ARGUMENTS` and split it into whitespace-separated tokens:
+
+- `--minutes <n>`: the wall-clock budget of the watch stage. `n` must
+  be an integer in `1..1440` with no leading zero. Default: `60`.
+- The first remaining token, if present, is `max_fix_attempts`: the
+  cap on fix and push rounds. It must match `^[1-9][0-9]*$`.
+  Default: `10`.
+
+Anything else is an error: an extra token, a `--minutes` with no value,
+a value out of range. Stop before any change with the matching message
+and no `SHIP:` line, because no stage started:
+
+```
+Unknown argument(s): <the extra tokens>
+Usage: /wise-ship [<max-fix-attempts>] [--minutes <n>]
+```
+
+```
+Unknown --minutes value: <value> (must be an integer 1-1440)
+Usage: /wise-ship [<max-fix-attempts>] [--minutes <n>]
+```
+
+```
+Unknown max-fix-attempts value: <value> (must be a positive integer)
+Usage: /wise-ship [<max-fix-attempts>] [--minutes <n>]
+```
+
+Both values always go to the workflow as inputs, so pre-flight does not
+ask them. The default of 60 minutes is longer than the default of
+`/wise-pr-watch-auto` because a ship run has to wait for the first CI
+run of a new PR.
+
+## Procedure
+
+Stop at the first stage that fails. A later stage never repairs an
+earlier one: a push that failed is not a reason to open a PR.
+
+### 1. Checks before any change
+
+Do these checks first, because the commit routine commits before it
+finds a branch problem.
+
+1. Read `${CLAUDE_PLUGIN_ROOT}/references/pr/github-remote.md` and run
+   its check. If the outcome is `none` or `other`, print the `watch`
+   line from its table, then stop with
+   `SHIP: skip reason="origin is not a GitHub repository"`. Do not
+   commit and never call `gh pr`.
+2. Read the branch:
+
+   ```bash
+   git rev-parse --show-toplevel
+   git symbolic-ref --quiet --short HEAD
+   ```
+
+   - No branch (detached HEAD): stop with
+     `SHIP: failed stage=check reason="detached HEAD; check out a branch first"`.
+   - `main`, `master` or `release*`: stop with
+     `SHIP: failed stage=check reason="<branch> is a protected branch; create a feature branch first (git switch -c <name>)"`.
+     The uncommitted changes go with the user to the new branch, so
+     nothing is lost. Do not create the branch for the user: its name
+     follows the project's ticket rules, which this skill cannot know.
+3. Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-workflow-run/SKILL.md` and
+   run its §1 init check now. The watch stage needs the engine, and a
+   missing engine must stop the run before the commit, not after the
+   PR is open. On a failure, stop with
+   `SHIP: failed stage=check reason="<the check's reason>"`.
+
+### 2. Commit
+
+Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-commit/commit-routine.md` and
+follow it with `PUSH=no` and `SIMPLIFY=yes`. `PUSH=no` is deliberate:
+the routine refuses a branch that has no upstream, and a new branch is
+the usual case here. Step 3 does the push.
+
+- `COMMIT: ok ...`: continue.
+- `COMMIT: skip reason="nothing to commit"`: continue. The branch can
+  have commits from earlier work that are not pushed or not merged.
+- `COMMIT: failed ...`: stop with
+  `SHIP: failed stage=commit reason="<the routine's reason>"`.
+
+Then confirm that the tree is clean:
+
+```bash
+git status --porcelain
+```
+
+Output here means that a commit hook changed or made files after the
+commit. The watch stage refuses a checkout that is not clean, so stop
+now, before the push:
+`SHIP: failed stage=commit reason="the working tree is not clean after the commit"`.
+List the files for the user.
+
+### 3. Push
+
+Make sure first that there is something to ship:
+
+```bash
+BASE="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)"
+git fetch --quiet origin "$BASE"
+git rev-list --count "origin/$BASE..HEAD"
+gh pr list --head "<branch>" --state open --json number --limit 1
+```
+
+If the count is `0` and there is no open PR, stop with
+`SHIP: skip reason="nothing to ship: <branch> has no commits over <base>"`.
+Nothing was pushed.
+
+Then push the branch to the branch of the same name:
+
+```bash
+git push -u origin "<branch>"
+```
+
+Always name the remote and the branch. A bare `git push` follows the
+upstream, and a branch made with `git switch -c <name> origin/main`
+has `origin/main` as its upstream: the push would then go to `main`.
+The user asked to ship this branch, so the first push with an upstream
+is part of the request.
+
+If the push fails, stop with
+`SHIP: failed stage=push reason="<verbatim git error, one line>"`. Do
+not retry, pull, rebase or force. The commit stays local and the user
+decides.
+
+### 4. Create or refresh the PR
+
+Read
+`${CLAUDE_PLUGIN_ROOT}/workflows/ticket-auto/prompts/ensure-pr-auto.md`
+and follow it end to end with `current_branch` = the branch and
+`project.path` = the git toplevel. It drafts the body from the
+project's PR template and its drafting step mandates a read of
+`${CLAUDE_PLUGIN_ROOT}/skills/wise-human-writing/SKILL.md`. Do not skip
+that read.
+
+The fragment ends with `PR-CREATE: number=<n> url=<url>`. Print the PR
+url. If the fragment fails, stop with
+`SHIP: failed stage=pr reason="<reason>"`.
+
+### 5. Watch and merge
+
+Read the approval state first, so the user knows the possible end
+before the long stage starts:
+
+```bash
+gh pr view --json number,url,state,baseRefName,reviewDecision
+```
+
+When `reviewDecision` is `REVIEW_REQUIRED`, tell the user now: the run
+will drive the PR to green but cannot merge it until another person
+approves.
+
+Then follow `${CLAUDE_PLUGIN_ROOT}/skills/wise-workflow-run/SKILL.md`
+(read in step 1): its §2 (pre-flight), §3 (start), §4 (wait loop) and
+§5 (final report), with:
+
+- `workflow` = `pr-watch`, `cwd` = the git toplevel.
+- `answers` seeded with `input.max_fix_attempts` and
+  `input.watch_minutes` from the arguments or their defaults. The rest
+  comes from the staged pre-flight, put to the user exactly as that
+  skill prescribes: `harness.<group>`, `permissions.<harness>`,
+  `model.<group>` and `effort.<group>` for the `watch`, `fix`, `review`
+  and `support` groups.
+- `context` = `{}` unless the conversation already knows the ticket
+  that the PR implements (then `ticket[]` as that skill describes).
+
+The engine does the watch: it polls CI and each review bot that the
+repo runs, reviews each new head locally with the 3-lens team, fixes
+what they raise, pushes, and merges when the PR is green, reviewed and
+quiet. It never requests a remote review.
+
+### 6. Report
+
+The `process` step's `units` row carries `verdict` and `reason`. Read
+the live PR before you report, because the row can be older than the
+PR:
+
+```bash
+gh pr view --json state,mergedAt,url,reviewDecision,mergeStateStatus
+```
+
+Write a short summary (what was committed, the PR link, the number of
+watch passes and fix rounds, what was fixed), then one final line,
+alone on its own line. Take the first row that matches:
+
+| Live state, verdict and reason | Final line |
+|---|---|
+| `state` is `MERGED` | `SHIP: merged pr=<url>` |
+| `all-green`, the reason starts with `merge blocked`, and `reviewDecision` is `REVIEW_REQUIRED` | `SHIP: waiting-approval pr=<url>` |
+| `all-green` and `reviewDecision` is `CHANGES_REQUESTED` | `SHIP: needs-human pr=<url> reason="a reviewer requested changes"` |
+| any other `all-green` (the wall clock, a failed local review, a merge queue, another branch rule) | `SHIP: needs-human pr=<url> reason="<the row's reason>"` |
+| `blocked`, `partial`, `exhausted`, `non-fast-forward`, `human-intervention` | `SHIP: needs-human pr=<url> reason="<the row's reason>"` |
+| `failed` or `skipped` | `SHIP: failed stage=watch reason="<the row's reason>"` |
+| no row: the user cancelled the pre-flight, or the run failed before the `process` step | `SHIP: failed stage=watch reason="<the run's error>"` |
+
+`waiting-approval` needs both conditions. The engine also gives
+`all-green` when the time ran out or its own review failed, and a PR
+that still needs an approval can be in that state too. Only a refused
+merge shows that the approval is the one thing that is missing.
+
+For `waiting-approval`, say it in plain words before the final line:
+the PR is green, all checks passed, the review comments are handled,
+and the merge waits for an approval from another person. Suggest
+`/wise-pr-add-reviewers` when the PR has no reviewer. Tell the user
+the next step: after the approval, merge on GitHub or run `/wise-ship`
+again. This outcome is a success of the run, not an error: the
+remaining step belongs to another person.
+
+For `needs-human` and for a watch failure, the PR stays open. Give the
+reason and the next step: the findings file for `blocked`, the PR for
+a human comment, `--minutes` for a run that the wall clock stopped.
+
+## Examples
+
+**Example 1** - feature branch, new work, no branch protection.
+
+```
+$ /wise-ship
+[feat/PROJ-812-a11y-panel abc1234] feat(PROJ-812): add a11y audit panel
+branch 'feat/PROJ-812-a11y-panel' set up to track 'origin/feat/PROJ-812-a11y-panel'
+PR-CREATE: number=412 url=https://github.com/owner/repo/pull/412
+... pre-flight, 6 watch passes, 1 fix round (lint) ...
+
+SHIP: merged pr=https://github.com/owner/repo/pull/412
+```
+
+**Example 2** - the base branch needs one approval.
+
+```
+$ /wise-ship --minutes 30
+...
+The PR is green: all checks passed and the 2 review bot threads are
+resolved. The merge waits for 1 approval from another person.
+
+SHIP: waiting-approval pr=https://github.com/owner/repo/pull/413
+```
+
+**Example 3** - the user is on `main`.
+
+```
+$ /wise-ship
+SHIP: failed stage=check reason="main is a protected branch; create a feature branch first (git switch -c <name>)"
+```
+
+Nothing was committed.
+
+## Guardrails
+
+- Never bypass branch protection: no `gh pr merge --admin`, no approval
+  of the PR by its author, no change of a repo rule. A required
+  approval ends the run as `waiting-approval`.
+- Never merge from this skill. The engine's watch stage owns the merge
+  and binds it to the head that it validated.
+- Never `--force`, `--force-with-lease`, `--no-verify`, `--amend`, pull
+  or rebase. Never push to `main`, `master` or `release*`.
+- Never trigger or request a review bot (Copilot code review,
+  CodeRabbit). The engine never does either.
+- The only questions are the engine's pre-flight and a gate that the
+  run opens. Never answer one yourself and never ask anything else.
+- A human comment on the PR stands the run down. Report it as
+  `needs-human`. Do not answer the comment and do not start the watch
+  again without the user.
+- Sonar issues are not part of the engine loop. Point the user to
+  `/wise-pr-watch` for a PR that Sonar gates.
+- Never execute a workflow step here: the engine's provider children
+  run the watch, fix and review phases.
+- Never invoke another wise action skill. The routines above are read
+  as procedures, not invoked as skills.
+- Without a GitHub remote, stop at step 1. Never call `gh pr`.
+- `/wise-workflow-resume <run_id>` continues a watch stage that was
+  interrupted. A new `/wise-ship` is also safe: each stage finds the
+  work that is already done.
+- Profile-insensitive by design: the session token-budget profile
+  (`/wise-profile`) does not change this skill. Pre-flight asks model
+  and effort for the watch stage.
