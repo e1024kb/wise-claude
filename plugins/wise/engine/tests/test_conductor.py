@@ -67,6 +67,7 @@ def test_setup_defaults_follow_the_spec(repo, env):
         "tracker_writeback": "no",
         "poll_seconds": "60",
         "stall_minutes": "15",
+        "max_parallel": "0",
     }
 
 
@@ -1015,6 +1016,56 @@ def test_next_starts_rows_whose_dependencies_merged(repo, env):
     assert plan["waiting"] == [{"code": "C2", "ref": "PROJ-2", "on": ["PROJ-1"]}]
     c.update_child(state, "PROJ-1", state="merged")
     assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-2", "PROJ-3"]
+
+
+def test_a_state_without_the_limit_field_starts_every_free_row(repo, env):
+    state = make(repo, env)
+    del state["setup"]["max_parallel"]
+    for n in range(1, 6):
+        c.add_child(state, "ticket", f"PROJ-{n}", base="main", state="queued")
+    plan = c.next_children(state)
+    assert len(plan["start"]) == 5 and plan["limited"] == [] and "limit" not in plan
+    assert not any(line.startswith("I8") for line in c.invariants(state))
+
+
+def test_the_parallel_limit_holds_the_rows_over_the_free_slots(repo, env):
+    state = make(repo, env, max_parallel="2")
+    for n in range(1, 6):
+        c.add_child(state, "ticket", f"PROJ-{n}", base="main", state="queued")
+    plan = c.next_children(state)
+    assert [r["ref"] for r in plan["start"]] == ["PROJ-1", "PROJ-2"]
+    assert [r["ref"] for r in plan["limited"]] == ["PROJ-3", "PROJ-4", "PROJ-5"]
+    assert plan["limit"] == {"max": 2, "busy": 0}
+    c.update_child(state, "PROJ-1", state="running")
+    c.update_child(state, "PROJ-2", state="starting")
+    assert c.next_children(state)["start"] == []
+    # A ready PR is not merged yet: its thread keeps the slot. A merged one frees it.
+    c.update_child(state, "PROJ-1", state="ready")
+    assert c.next_children(state)["start"] == []
+    c.update_child(state, "PROJ-2", state="merged")
+    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-3"]
+    assert any(line.startswith("I8 Parallel limit: no more than 2") for line in c.invariants(state))
+
+
+def test_a_ready_pr_frees_its_slot_when_the_policy_never_merges(repo, env):
+    state = make(repo, env, max_parallel="1", merge_policy="never")
+    c.add_child(state, "ticket", "PROJ-1", base="main", state="ready")
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="queued")
+    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-2"]
+
+
+def test_a_resume_takes_a_slot_before_a_new_start(repo, env):
+    state = make(repo, env, max_parallel="1")
+    c.add_child(state, "ticket", "PROJ-1", base="main", state="queued")
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="held")
+    plan = c.next_children(state)
+    assert plan["resume"] == [{"code": "C2", "ref": "PROJ-2"}] and plan["start"] == []
+    assert plan["limited"] == [{"code": "C1", "ref": "PROJ-1"}]
+
+
+def test_the_parallel_limit_has_a_range(repo, env):
+    with pytest.raises(c.ConductorError, match="max_parallel"):
+        make(repo, env, max_parallel="51")
 
 
 def test_a_failed_dependency_blocks_its_dependents(repo, env):

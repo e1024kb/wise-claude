@@ -127,6 +127,7 @@ Defaults come first in every choice.
 | `tracker_writeback` | `no` \| `yes` | `no` | Post tracker comments or not. |
 | `poll_seconds` | 15 to 3600 | `60` | The tracker checks every thread and its PR at this interval. |
 | `stall_minutes` | 1 to 1440 | `15` | A thread with no report and no push for this time is stalled. The conductor pings it. |
+| `max_parallel` | 0 to 50 | `0` | How many threads can work at the same time. `0` is no limit. With a limit, the conductor holds the other tickets until a thread ends, and asks nothing. |
 
 The harness, model and effort for each `ticket-auto` step come from the
 `ticket-auto` pre-flight, asked once in the same setup. "One choice for
@@ -403,7 +404,11 @@ the status report and the review-comment round stay the same.
   ticket holds its dependents. Independent tickets continue.
 - Dependency order: the conductor reads ticket links, the epic structure
   and the code areas, and records `depends_on` for each row. Tickets with
-  no open dependency run in parallel, with no cap. `conductor next` lists
+  no open dependency run in parallel. The `max_parallel` answer of the
+  setup is the only limit: `conductor next` then lists no more rows than
+  the free slots and puts the other rows in `limited` (invariant I8). A
+  row in `starting`, `running` or `waiting` takes a slot. A `ready` row
+  takes a slot until its merge, and takes none with the `never` policy. `conductor next` lists
   the rows to start or resume after each merge. A dependent ticket starts
   from the updated base.
 - Feedback and replanning: feedback on finished work becomes a new
