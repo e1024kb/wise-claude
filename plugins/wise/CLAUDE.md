@@ -476,8 +476,8 @@ one-liners below are the rule, not the argument for it.
 - **One Wise root, `~/.wise` by default, selected by the user.**
   `wise_data_root()` resolves `WISE_HOME`, then `$XDG_DATA_HOME/wise`, then
   the pointer file `~/.wise/root`, then `~/.wise`. The old default
-  `~/.local/share/wise` serves only while `~/.wise` does not exist;
-  `/wise-init` moves it (`root set --move`). A root from `WISE_HOME` or the
+  `~/.local/share/wise` serves in place of `~/.wise` while it exists and
+  has no `moved-to` file; `/wise-init` moves it (`root set --move`). A root from `WISE_HOME` or the
   pointer wins over `${CLAUDE_PLUGIN_DATA}` and `WISE_DATA_DIR` in
   `plugin_data_root()`. The root holds the launcher, `installations.json`,
   the init registry (`home_root()`) and `engine.json` (`config_file()`).

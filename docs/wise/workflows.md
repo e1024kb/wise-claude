@@ -55,7 +55,7 @@ steps remain engine-owned and retain their existing preflight/recovery contract.
 |---|---|
 | Bundled definitions | `${CLAUDE_PLUGIN_ROOT}/workflows/<name>/workflow.yaml` |
 | User definitions | `<plugin data>/workflows/definitions/<name>/workflow.yaml`, where plugin data is `$CLAUDE_PLUGIN_DATA`, else `$WISE_DATA_DIR`, else the data root |
-| Data root (the Wise root) | `$WISE_HOME`, else `$XDG_DATA_HOME/wise`, else the first line of the pointer file `~/.wise/root` that `/wise-init` writes, else `~/.wise`. The old default `~/.local/share/wise` serves while `~/.wise` does not exist. `/wise-init` moves it. The root also holds the launcher and `engine.json`. A root from `WISE_HOME` or the pointer also holds the plugin data. |
+| Data root (the Wise root) | `$WISE_HOME`, else `$XDG_DATA_HOME/wise`, else the first line of the pointer file `~/.wise/root` that `/wise-init` writes, else `~/.wise`. The old default `~/.local/share/wise` serves in place of `~/.wise` while it exists and has no `moved-to` file. `/wise-init` moves it. The root also holds the launcher and `engine.json`. A root from `WISE_HOME` or the pointer also holds the plugin data. |
 | Run directories | `<data root>/runs/<cwd-slug>/<run-ulid>/` (`<cwd-slug>` = realpath of the cwd with `/` replaced by `-`) |
 | Daemon socket | `$XDG_RUNTIME_DIR/wise/engined.sock`, else `<data root>/engined.sock` |
 | Daemon lock and log | `<data root>/engined.lock`, `<data root>/engined.log` (rotated at 10 MB to `.1`) |

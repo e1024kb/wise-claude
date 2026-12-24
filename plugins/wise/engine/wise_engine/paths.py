@@ -15,6 +15,9 @@ ROOT_NAME = ".wise"
 LEGACY_ROOT = ".local/share/wise"
 # A text file in `~/.wise`. Its first line is the path of the root that the user selected.
 ROOT_POINTER = "root"
+# A text file in the old default. The move to another root writes it, and the old
+# default then serves no more. A stray empty `~/.wise` does not end its use.
+LEGACY_MOVED = "moved-to"
 
 
 def _home(values: Mapping[str, str]) -> Path:
@@ -27,10 +30,9 @@ def preferred_root(env: Mapping[str, str] | None = None) -> Path:
 
 
 def legacy_root(env: Mapping[str, str] | None = None) -> Path | None:
-    """The old default `~/.local/share/wise`, while it exists and `~/.wise` does not."""
-    home = _home(os.environ if env is None else env)
-    old = home / LEGACY_ROOT
-    return old if old.is_dir() and not (home / ROOT_NAME).exists() else None
+    """The old default `~/.local/share/wise`, while it exists and was not moved."""
+    old = _home(os.environ if env is None else env) / LEGACY_ROOT
+    return old if old.is_dir() and not (old / LEGACY_MOVED).exists() else None
 
 
 def default_root(env: Mapping[str, str] | None = None) -> Path:

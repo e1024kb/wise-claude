@@ -60,14 +60,41 @@ def test_the_old_default_serves_until_its_move(env, tmp_path):
     assert hookcli().data_root(dict(env)) == old
     assert paths.config_file(env) == settings
     assert root.show(env)["source"] == "legacy"
-    # A check of the new folder does not end the use of the old default.
+    # A check of the new folder and a stray `~/.wise` do not end the use of the old default.
     assert root.cli(["check", str(tmp_path / "home/.wise")], env) == 0
+    (tmp_path / "home/.wise/profile").mkdir(parents=True)
     assert root.show(env)["source"] == "legacy"
+    assert hookcli().data_root(dict(env)) == old
     assert root.cli(["reset", "--move"], env) == 0
     new = tmp_path / "home/.wise"
     assert paths.wise_data_root(env) == new and hookcli().data_root(dict(env)) == new
     assert (new / "runs/a").is_dir() and (old / "bin").is_dir()
     assert root.show(env)["source"] == "default" and not (new / "root").exists()
+    assert (old / "moved-to").read_text() == f"{new}\n"
+
+
+def test_a_failed_move_keeps_the_old_default(env, tmp_path, monkeypatch):
+    old = tmp_path / "home/.local/share/wise"
+    (old / "runs").mkdir(parents=True)
+    monkeypatch.setattr(root, "running_daemons", lambda _root, _env=None: ["hubd"])
+    assert root.cli(["reset", "--move"], env) == 1
+    assert root.show(env)["source"] == "legacy" and paths.wise_data_root(env) == old
+    assert not (tmp_path / "home/.wise").exists() and (old / "runs").is_dir()
+
+
+def test_a_named_root_is_stored_for_processes_without_the_shell(env, tmp_path):
+    named = {**env, "WISE_HOME": str(tmp_path / "named")}
+    assert root.set_root(tmp_path / "named", named)["root"] == str(tmp_path / "named")
+    # The MCP server and the hooks start without WISE_HOME and read the pointer.
+    assert paths.wise_data_root(env) == tmp_path / "named"
+    assert hookcli().data_root(dict(env)) == tmp_path / "named"
+
+
+def test_a_daemon_on_a_runtime_socket_counts(env, tmp_path, monkeypatch):
+    live = tmp_path / "run/wise/hubd.sock"
+    monkeypatch.setattr(root, "_live", lambda path: path == live)
+    assert root.running_daemons(tmp_path / "old", env) == ["hubd"]
+    assert root.running_daemons(tmp_path / "old", {"HOME": env["HOME"]}) == []
 
 
 def test_a_stored_root_moves_every_folder(env, tmp_path):
@@ -163,7 +190,7 @@ def test_a_move_takes_the_data_and_leaves_what_is_built_again(env, tmp_path):
 
 
 def test_a_move_stops_when_a_daemon_runs(env, tmp_path, monkeypatch):
-    monkeypatch.setattr(root, "running_daemons", lambda _root: ["engined"])
+    monkeypatch.setattr(root, "running_daemons", lambda _root, _env=None: ["engined"])
     with pytest.raises(root.RootError, match="engined still runs"):
         root.set_root(tmp_path / "apps/wise", env, move=True)
     assert paths.configured_root(env) is None

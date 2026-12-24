@@ -109,7 +109,11 @@ sid="${CLAUDE_CODE_SESSION_ID:-${WISE_SESSION_ID:-}}"
 # Same token rule as wise_engine.profile.profile_safe_sid():
 case "$sid" in ""|.|..|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) sid= ;; esac
 [ -n "$sid" ] || { echo "Cannot resolve a session id — run /wise-init to install python3, then retry."; exit 1; }
-d="${WISE_HOME:-$HOME/.wise}/profile"
+# The Wise root of host control: WISE_HOME, the pointer file, the old default, ~/.wise.
+d="${WISE_HOME:-}"
+[ -z "$d" ] && [ -f "$HOME/.wise/root" ] && IFS= read -r d < "$HOME/.wise/root"
+[ -z "$d" ] && [ -d "$HOME/.local/share/wise" ] && [ ! -e "$HOME/.local/share/wise/moved-to" ] && d="$HOME/.local/share/wise"
+d="${d:-$HOME/.wise}/profile"
 mkdir -p "$d"
 printf '%s\n' "<level>" > "$d/$sid.tmp.$$" && mv "$d/$sid.tmp.$$" "$d/$sid"
 ```

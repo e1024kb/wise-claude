@@ -24,7 +24,7 @@ sid="${CLAUDE_CODE_SESSION_ID:-${WISE_SESSION_ID:-}}"
 # alnum first char, [A-Za-z0-9._-] only, never a path or dot-name.
 case "$sid" in ""|.|..|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) sid= ;; esac
 root="$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wise-helpers.py" root path 2>/dev/null)"
-level="$(cat "${root:-$HOME/.wise}/profile/${sid:-none}" 2>/dev/null)"
+level="$(cat "${root:-${WISE_HOME:-$HOME/.wise}}/profile/${sid:-none}" 2>/dev/null)"
 # no external trim tool (consumers only grant cat/python3): command
 # substitution strips trailing newlines, and the case guard rejects
 # anything else anyway

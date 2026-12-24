@@ -34,7 +34,7 @@ case "$ROOT" in
   /*) ;;
   *)
     ROOT="$HOME/.wise"
-    if [ ! -e "$ROOT" ] && [ -d "$HOME/.local/share/wise" ]; then
+    if [ -d "$HOME/.local/share/wise" ] && [ ! -e "$HOME/.local/share/wise/moved-to" ]; then
       ROOT="$HOME/.local/share/wise"
     fi
     ;;

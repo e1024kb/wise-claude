@@ -21,13 +21,29 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .paths import ROOT_POINTER, ROOT_VAR, preferred_root, root_source, wise_data_root
+from .paths import (
+    LEGACY_MOVED,
+    ROOT_POINTER,
+    ROOT_VAR,
+    legacy_root,
+    preferred_root,
+    root_source,
+    wise_data_root,
+)
 
 # A unix socket path has a limit of about 104 bytes on macOS and 108 on Linux.
 SOCKET_PATH_LIMIT = 100
 # Entries that a move leaves in the old root. `/wise-init` builds them again in the
 # new root: a Python environment and a launcher hold absolute paths.
-NOT_MOVED = ("python", "bin", "launcher.py", "installations.json", "setup.lock", ROOT_POINTER)
+NOT_MOVED = (
+    "python",
+    "bin",
+    "launcher.py",
+    "installations.json",
+    "setup.lock",
+    ROOT_POINTER,
+    LEGACY_MOVED,
+)
 NOT_MOVED_SUFFIXES = (".sock", ".lock", ".log", ".log.1")
 DAEMON_SOCKETS = ("engined.sock", "hubd.sock")
 
@@ -124,8 +140,17 @@ def _live(path: Path) -> bool:
     return True
 
 
-def running_daemons(root: Path) -> list[str]:
-    return [name.removesuffix(".sock") for name in DAEMON_SOCKETS if _live(root / name)]
+def running_daemons(root: Path, env: Mapping[str, str] | None = None) -> list[str]:
+    """The daemons that answer on a socket of this root or of the runtime folder."""
+    values = _values(env)
+    folders = [root]
+    if values.get("XDG_RUNTIME_DIR"):
+        folders.append(Path(values["XDG_RUNTIME_DIR"]) / "wise")
+    sockets = [folder / name for folder in folders for name in DAEMON_SOCKETS]
+    if values.get("WISE_HUB_SOCKET"):
+        sockets.append(Path(values["WISE_HUB_SOCKET"]))
+    names = [path.name.removesuffix(".sock") for path in sockets if _live(path)]
+    return sorted(set(names))
 
 
 def _movable(entry: Path) -> bool:
@@ -164,32 +189,37 @@ def set_root(
 ) -> dict[str, Any]:
     """Select the Wise root. The default path removes the pointer."""
     values = _values(env)
-    if root_source(values) == "env":
+    new = Path(str(path).strip()).expanduser().absolute()
+    named = (values.get(ROOT_VAR) or "").strip()
+    same_as_env = bool(named) and Path(named).expanduser().absolute() == new
+    if root_source(values) == "env" and not same_as_env:
         raise RootError(
             f"{ROOT_VAR} or XDG_DATA_HOME is set in the environment and wins over a stored"
             " root: change it there"
         )
-    # Read the present root first: the check makes the new folder, and an existing
-    # `~/.wise` ends the use of the old default.
+    # Read the present root first: the stored root changes below.
     old = wise_data_root(values)
+    old_default = legacy_root(values)
     errors = check(path, values)
     if errors:
         raise RootError("; ".join(errors))
-    new = Path(str(path).strip()).expanduser().absolute()
-    new.mkdir(parents=True, exist_ok=True)
     default = preferred_root(values)
     result: dict[str, Any] = {"root": str(new), "previous": str(old), "moved": [], "kept": []}
-    if new == old:
-        return result
-    if move:
-        busy = running_daemons(old)
+    if move and new != old:
+        busy = running_daemons(old, values)
         if busy:
             raise RootError(
                 f"{', '.join(busy)} still runs on {old}: stop it first"
                 " (`engine.sh daemon stop`, `engine.sh hub stop`), then try again"
             )
+    new.mkdir(parents=True, exist_ok=True)
+    if move and new != old:
         result.update(move_data(old, new))
+    # `WISE_HOME` gets the same stored root: a harness starts the MCP server and the
+    # hooks without the shell environment, and they then read the pointer.
     _write_pointer(default / ROOT_POINTER, None if new == default else new)
+    if old_default is not None and new != old_default:
+        (old_default / LEGACY_MOVED).write_text(f"{new}\n", encoding="utf-8")
     return result
 
 

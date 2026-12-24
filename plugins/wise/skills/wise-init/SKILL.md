@@ -80,7 +80,11 @@ Tell the user the `root` and its `source` in one line:
 - `legacy`: the root is the old default `$HOME/.local/share/wise`. Wise moves it.
 - `pointer`: the user selected this root in an earlier `/wise-init`.
 - `env`: `WISE_HOME` or `XDG_DATA_HOME` selects the root. Do not ask and do not
-  move: only the user changes the environment. Continue with step 3.
+  move: only the user changes the environment. With `WISE_HOME`, run
+  `... wise-helpers.py root set "$WISE_HOME"`: it stores the same folder for the
+  MCP server and the hooks, which start without the shell environment. With
+  only `XDG_DATA_HOME`, tell the user that `WISE_HOME` selects another root.
+  Continue with step 3.
 
 Ask one question, "Where must the Wise root be?", in these cases: the `source`
 is `legacy`, this host has no registry yet (step 1), or the user asks to change

@@ -38,9 +38,9 @@ in each path that a skill or a reference names, the launcher included:
 1. `WISE_HOME` in the environment.
 2. The first line of the file `$HOME/.wise/root`, when the file exists. The user
    selected that root with `/wise-init`.
-3. `$HOME/.wise`.
-4. The old default `$HOME/.local/share/wise`, only while `$HOME/.wise` does not
-   exist. Tell the user once that `/wise-init` moves it.
+3. The old default `$HOME/.local/share/wise`, while that folder exists and has
+   no file `moved-to`. Tell the user once that `/wise-init` moves it.
+4. `$HOME/.wise`.
 
 `python3 <plugin root>/scripts/wise-helpers.py root path` prints the root. Registration
 stores that resolved absolute path, an argument array containing

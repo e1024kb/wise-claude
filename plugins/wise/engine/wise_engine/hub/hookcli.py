@@ -52,7 +52,7 @@ def data_root(env: dict[str, str]) -> Path:
     if line.startswith("/"):
         return Path(line)
     old = home / ".local/share/wise"
-    return old if old.is_dir() and not default.exists() else default
+    return old if old.is_dir() and not (old / "moved-to").exists() else default
 
 
 def socket_path(env: dict[str, str]) -> str:
