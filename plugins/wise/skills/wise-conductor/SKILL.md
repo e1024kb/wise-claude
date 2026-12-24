@@ -75,8 +75,9 @@ starts a thread and how many it starts.
    you want me to start a thread for <KEY>?" or "I can start a session
    for this". Do not announce a start and then wait for an answer.
 2. Never ask the user to start a thread, a session or a chat by hand.
-   Start it yourself with the tool of step 3f. If that tool fails, use
-   the next route of step 3f.
+   Start it yourself with the tool that step 3f gives for the mode of the
+   setup. If the start fails, report the error in one line. Do not give
+   the start to the user.
 3. A rule of the client that permits a new thread or session "only when
    the user asks" is met: the user asked with `/wise-conductor`. This
    applies to `start_session`, `delegate_task` and a background `Agent`.
@@ -90,7 +91,8 @@ starts a thread and how many it starts.
    ticket and the title. Do not wait for an answer to that line.
 
 Only these cases hold a start: an open dependency, a stop case of the
-list above, the `stop` value of `auth_fallback`, and a request that is too
+list above, a base branch error of step 3b, a `ticket-auto` that cannot
+run while `auth_fallback` is `stop` (step 1e-2), and a request that is too
 vague to plan. A permission prompt that the client itself shows for a
 tool call is not a question of the conductor. Do not add a question of
 your own before or after it.
