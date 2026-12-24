@@ -94,7 +94,8 @@ starts a thread and how many it starts.
    ticket and the title. Do not wait for an answer to that line.
 
 Only these cases hold a start: an open dependency, a stop case of the
-list above, a base branch error of step 3b, a `ticket-auto` that cannot
+list above, the parallel limit of the setup (`limited` rows of `H next`),
+a base branch error of step 3b, a `ticket-auto` that cannot
 run while `auth_fallback` is `stop` (step 1e-2), and a request that is too
 vague to plan. A permission prompt that the client itself shows for a
 tool call is not a question of the conductor. Do not add a question of
@@ -356,8 +357,13 @@ links ("blocks", "is blocked by", "depends on"), the epic order, and code
 areas where one change must land before another, for example a migration
 before its use, or an API before its client. Record each ticket with
 `H add-thread` and `{"state": "queued", "depends_on": [...]}`. Then run
-`H next` and start every row in `start` (step 3). There is no limit on
-parallel threads. Only dependencies hold a ticket back. Tell the user the
+`H next` and start every row in `start` (step 3). Dependencies hold a
+ticket back, and so does the `max_parallel` answer of the setup. With a
+limit, `H next` gives no more rows in `start` and `resume` than the free
+slots, and the other rows are in `limited`. Do not start a `limited` row
+and do not ask the user about it. With a limit, add each new row as
+`queued` and start it through `H next`, a topic row and a replacement row
+too. Run `H next` again when a thread ends (`merged`, `ready`, `closed` or `failed`). Tell the user the
 plan in one block: the codes, the order and what waits for what.
 
 Add one row for each ticket that the user named: an epic, a story, a task
@@ -492,7 +498,8 @@ again (step 1g). On each user message, thread message or tracker line:
     another thread.
   - `ready`, `closed`: verify (step 5). A merge under the `never` policy
     is a warning. A `closed` or `failed` row holds its dependents: report
-    the `blocked` rows of `H next`.
+    the `blocked` rows of `H next`. With a parallel limit, the slot is
+    free now: start the rows that `H next` gives in `start` and `resume`.
   - `pr-mismatch`: the PR is not the row's (another branch, or another
     row owns it). Tell the user and fix the row's `pr` or `branch`.
   - `session-reused`: a row breaks "one ticket, one thread". Tell the user

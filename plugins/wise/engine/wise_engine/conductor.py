@@ -163,9 +163,13 @@ SETUP_FIELDS: dict[str, tuple[tuple[str, ...] | None, str]] = {
     "tracker_writeback": (("no", "yes"), "no"),
     "poll_seconds": (None, "60"),
     "stall_minutes": (None, "15"),
+    "max_parallel": (None, "0"),
 }
 # Integer setup fields: (minimum, maximum).
-SETUP_RANGES = {"poll_seconds": (15, 3600), "stall_minutes": (1, 1440)}
+SETUP_RANGES = {"poll_seconds": (15, 3600), "stall_minutes": (1, 1440), "max_parallel": (0, 50)}
+# A row in one of these states has a thread that works: it takes a slot of `max_parallel`.
+# `held` and `ready` take none: a held thread is paused, and a ready PR waits for a human.
+SLOT_STATES = ("starting", "running", "waiting")
 CHILD_KINDS = ("ticket", "topic")
 # `queued`: planned, not started (it waits for its dependencies).
 # `held`: started, then paused by the conductor until its dependencies merge.
@@ -325,6 +329,7 @@ def invariants(state: Json) -> list[str]:
         if setup.get("merge_policy") == "never"
         else "the thread merges its PR when CI is green and no review thread is open"
     )
+    limit = parallel_limit(state)
     return [
         "I1 One ticket, one thread: start a NEW thread for each new ticket or topic."
         " Never send a new ticket or topic to an existing thread.",
@@ -343,6 +348,16 @@ def invariants(state: Json) -> list[str]:
         " request to start each thread of this effort. Never ask the user to confirm a start,"
         " and never ask the user to start a thread or a session by hand. Start it yourself,"
         " then tell the user in one line.",
+        *(
+            [
+                f"I8 Parallel limit: no more than {limit} threads work at the same time."
+                " Start only the rows that `conductor next` gives in `start` and `resume`."
+                " The rows in `limited` wait for a free slot. Run `conductor next` again when"
+                " a thread ends, and start them with no question to the user."
+            ]
+            if limit
+            else []
+        ),
     ]
 
 
@@ -749,9 +764,11 @@ def next_children(state: Json) -> Json:
     `start` and `resume` rows have no open dependency. `waiting` rows name the
     dependencies they still wait for. A dependency that failed, closed
     unmerged or has no row any more blocks its dependents; they are in `blocked`.
+    With a `max_parallel` limit, `start` and `resume` hold no more rows than the
+    free slots. The other rows that can run are in `limited`. Resumes go first.
     """
     by_ref = {c["ref"]: c for c in state["children"]}
-    out: Json = {"start": [], "resume": [], "waiting": [], "blocked": []}
+    out: Json = {"start": [], "resume": [], "waiting": [], "blocked": [], "limited": []}
     for child in state["children"]:
         if child.get("state") not in SCHEDULED_STATES:
             continue
@@ -768,7 +785,22 @@ def next_children(state: Json) -> Json:
             out["waiting"].append({**row, "on": open_deps})
         else:
             out["start" if child["state"] == "queued" else "resume"].append(row)
+    limit = parallel_limit(state)
+    if limit:
+        busy = sum(1 for c in state["children"] if c.get("state") in SLOT_STATES)
+        free = max(0, limit - busy)
+        for key in ("resume", "start"):
+            out[key], over = out[key][:free], out[key][free:]
+            free -= len(out[key])
+            out["limited"] += over
+        out["limit"] = {"max": limit, "busy": busy}
     return out
+
+
+def parallel_limit(state: Json) -> int:
+    """How many threads can work at the same time. 0 is no limit, also for an old state."""
+    value = str((state.get("setup") or {}).get("max_parallel", "0"))
+    return int(value) if value.isdigit() else 0
 
 
 # -- run payload and briefs (L1, L7, L8) -------------------------------------
@@ -1457,7 +1489,9 @@ def handover(state: Json, env: Mapping[str, str] | None = None, now: int | None 
         for c in state["children"]
         if c.get("state") in ("starting", *ACTIVE_STATES)
     )
-    waits = ", ".join(f"{r['code']} {r['ref']}" for r in plan["waiting"] + plan["blocked"])
+    waits = ", ".join(
+        f"{r['code']} {r['ref']}" for r in plan["waiting"] + plan["blocked"] + plan["limited"]
+    )
     parts = [
         f"# Conductor handover: {state['id']}",
         "",

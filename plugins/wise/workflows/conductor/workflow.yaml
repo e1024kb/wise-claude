@@ -5,7 +5,7 @@ description: >-
   threads from one main session: one ticket-auto run per ticket thread,
   one plain session per topic thread. This workflow asks the conductor's
   policy questions once (base branch rule, merge policy, PR state, questions,
-  overlap, auth fallback, tracker write-back) and records them, with the
+  overlap, auth fallback, tracker write-back, parallel limit) and records them, with the
   ledger, in persistent conductor state. It runs no model and changes no
   file in the project. The per-step harness, model and effort come from the
   ticket-auto pre-flight, which /wise-conductor asks in the same setup.
@@ -82,6 +82,10 @@ inputs:
     prompt: "After how many minutes without a report or a push is a thread stalled and pinged? (1 to 1440)"
     default: "15"
     validate: "^[0-9]{1,4}$"
+  - name: max_parallel
+    prompt: "How many threads can work at the same time? (0: no limit | 1 to 50: the conductor holds the other tickets until a thread ends)"
+    default: "0"
+    validate: "^[0-9]{1,2}$"
 
 steps:
   - id: record-setup
