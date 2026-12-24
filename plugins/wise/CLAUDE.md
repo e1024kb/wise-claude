@@ -138,6 +138,17 @@ Current actions (all standalone):
   optional verifier and a fixer, each with its own tuning group) are
   the two quality passes; the `ticket-auto` workflow's engine-side
   review phase follows the same discipline.
+- `/wise-ship` - the full path from local changes to a merged PR in one
+  command. It is a combination of three skills: it reads the `SKILL.md`
+  of `/wise-commit`, `/wise-pr-create-auto` and `/wise-pr-watch-auto` and
+  follows each procedure in sequence (read as a procedure, not invoked
+  through the `Skill` tool). Between the commit and the PR it does its
+  own push, which sets the upstream of a new branch. On `main` or
+  `master` it first creates a feature branch (the ticket reference per
+  `references/branch-naming.md`, else `<type>/<slug>`). It checks the branch and the GitHub remote before
+  it commits, never merges by itself (the engine's watch stage owns the
+  merge) and never bypasses branch protection: a required approval ends
+  the run as `SHIP: waiting-approval`.
 - `/wise-conductor` - coordinate many parallel threads from one
   main session: one `ticket-auto` thread per ticket, one plain thread per
   topic. A thread is a child session of the conductor in each harness;
@@ -335,6 +346,7 @@ plugins/wise/
     ├── wise-code-review/SKILL.md          # conductor of the code-review workflow (branch, working tree or PR; never requests a bot)
     ├── wise-pr-create-auto/SKILL.md       # autonomous PR create (no prompts)
     ├── wise-pr-watch-auto/SKILL.md        # conductor of the pr-watch workflow (local review per head, never triggers a bot)
+    ├── wise-ship/SKILL.md                 # follows wise-commit, wise-pr-create-auto and wise-pr-watch-auto in one command (required approval = waiting-approval, never bypassed)
     ├── wise-implement-plan-auto/          # conductor of the impl-plan workflow
     │   ├── SKILL.md
     │   └── agents/executor.md            # per-task executor persona read by implement-plan.md (subagent or inline)

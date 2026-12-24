@@ -4,7 +4,7 @@
 > workflow engine that runs multi-step jobs across several AI coding CLIs, and
 > ready-made pipelines that take a ticket all the way to a merged PR.
 
-![version](https://img.shields.io/badge/version-11.0.0-blue)
+![version](https://img.shields.io/badge/version-11.1.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-standard-informational)
 
@@ -105,6 +105,7 @@ the [plugin README](plugins/wise/README.md#commands).
 | Research and planning | `/wise-grill`, `/wise-revise`, `/wise-tickets`, `wise-estimation` | Deep-research a ticket, doc or question into a plan. Audit a folder or project into ranked improvement plans. Shape tickets and size them in story points. |
 | Product and design docs | `wise-prd-architect`, `wise-trd-architect` | Author PRDs and TRDs when you ask for one. |
 | Writing style | `/wise-human-writing`, `/wise-ste`, `/wise-code-comments` | Keep PR bodies, tickets, chat messages and code comments readable and free of generated-text noise. Rewrite any text in ASD-STE100 Simplified Technical English. |
+| Ship | `/wise-ship` | One command from local changes to a merged PR: commit, push, open or refresh the PR, watch CI and review comments, then merge. When the base branch needs an approval from another person, it stops and reports that the PR is green and waits for that approval. |
 | Autonomous building blocks | `/wise-pr-create-auto`, `/wise-pr-watch-auto`, `/wise-implement-plan-auto`, `/wise-simplify-auto` | Prompt-free variants of the commands above. They never stop to ask, so pipelines can chain them. |
 | Other harnesses | `/wise-exec-on-harness` | Run one prompt on `codex`, `grok` or `antigravity` from inside your current session. |
 | Session tools | `/wise-report`, `/wise-fork`, `/wise-profile`, `/wise-supervise` | Verified status reports, clean restarts after a session fork, token-budget profiles, and a watchdog for background agent teams. |
