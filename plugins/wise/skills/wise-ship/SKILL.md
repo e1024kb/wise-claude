@@ -269,12 +269,15 @@ If a person (not a bot, not your own login) left a comment or a
 review after the start time of step 1, do not start the run. Stop
 with `SHIP: needs-human pr=<url> reason="<login> commented on the PR"`.
 
-Do the same read one more time immediately after the run started. A
-comment can arrive between the first read and the start, and the
-engine does not see that interval. The engine needs two stable passes,
-one minute apart, before it merges, so this second read comes before
-any merge. If it finds such a comment, cancel the run (`wise_cancel`)
-and stop with the same `SHIP: needs-human` line.
+Do the same read one more time when the wait loop shows the first
+watch pass of the `process` step. Do not do it earlier: the start call
+returns before the watch begins, and the engine sets its comment
+boundary only at that point. The read then covers the full interval
+from step 1 to the boundary. The engine needs two stable passes, one
+poll interval apart, before it merges, so this read comes before any
+merge. If it finds a comment or a review from another person, cancel
+the run (`wise_cancel`) and stop with the same `SHIP: needs-human`
+line.
 
 The engine does the watch: it polls CI and each review bot that the
 repo runs, reviews each new head locally with the 3-lens team, fixes
