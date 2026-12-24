@@ -120,16 +120,45 @@ finds a branch problem.
 
    - No branch (detached HEAD): stop with
      `SHIP: failed stage=check reason="detached HEAD; check out a branch first"`.
-   - `main`, `master` or `release*`: stop with
-     `SHIP: failed stage=check reason="<branch> is a protected branch; create a feature branch first (git switch -c <name>)"`.
-     The uncommitted changes go with the user to the new branch, so
-     nothing is lost. Do not create the branch for the user: its name
-     follows the project's ticket rules, which this skill cannot know.
+   - `release*`: stop with
+     `SHIP: failed stage=check reason="<branch> is a release branch; check out a feature branch first"`.
+     A PR from a new branch would target the default branch, which is
+     not what a release branch needs.
+   - `main` or `master`: after check 3, create a feature branch
+     (step 1a), then continue on it.
+   - Any other branch: continue.
+
 3. Read `${CLAUDE_PLUGIN_ROOT}/skills/wise-workflow-run/SKILL.md` and
    run its §1 init check now. The watch stage needs the engine, and a
    missing engine must stop the run before the commit, not after the
    PR is open. On a failure, stop with
    `SHIP: failed stage=check reason="<the check's reason>"`.
+
+#### 1a. Create a feature branch from `main` or `master`
+
+The user wants one command also when the work started on the default
+branch. A push to that branch is never an option, so move the work to
+a new branch.
+
+1. If `git status --porcelain` prints nothing and
+   `git rev-list --count "origin/<branch>..HEAD"` is `0`, stop with
+   `SHIP: skip reason="nothing to ship on <branch>"`.
+2. Pick the name:
+   - A ticket reference is known (from the conversation, or the one
+     that the commit stage would use as the scope): read
+     `${CLAUDE_PLUGIN_ROOT}/references/branch-naming.md` and use its
+     rule.
+   - No ticket: `<type>/<slug>`. `<type>` is the Conventional-Commits
+     type of the change (`feat`, `fix`, `chore`, `docs`, ...). `<slug>`
+     is 2 to 5 lowercase words about the change, joined with `-`.
+     Never invent a ticket reference.
+   - If the name exists locally or on `origin`, add `-2`, `-3`, ...
+     until a name is free.
+3. `git switch -c <name>`. The uncommitted changes and the local
+   commits come with it. Tell the user the name.
+4. If `<branch>` had local commits that are not on `origin`, say so:
+   they are now on the new branch and ship with it, and the local
+   `<branch>` still holds them. Do not reset `<branch>`.
 
 ### 2. Commit
 
@@ -291,14 +320,16 @@ resolved. The merge waits for 1 approval from another person.
 SHIP: waiting-approval pr=https://github.com/owner/repo/pull/413
 ```
 
-**Example 3** - the user is on `main`.
+**Example 3** - the user is on `main` with uncommitted changes and no
+ticket.
 
 ```
 $ /wise-ship
-SHIP: failed stage=check reason="main is a protected branch; create a feature branch first (git switch -c <name>)"
+Switched to a new branch 'fix/login-redirect-loop'
+[fix/login-redirect-loop abc1234] fix: stop the redirect loop after login
+...
+SHIP: merged pr=https://github.com/owner/repo/pull/414
 ```
-
-Nothing was committed.
 
 ## Guardrails
 
@@ -308,7 +339,8 @@ Nothing was committed.
 - Never merge from this skill. The engine's watch stage owns the merge
   and binds it to the head that it validated.
 - Never `--force`, `--force-with-lease`, `--no-verify`, `--amend`, pull
-  or rebase. Never push to `main`, `master` or `release*`.
+  or rebase. Never push to `main`, `master` or `release*`: on `main` or
+  `master` the work moves to a new branch first.
 - Never trigger or request a review bot (Copilot code review,
   CodeRabbit). The engine never does either.
 - The only questions are the engine's pre-flight and a gate that the

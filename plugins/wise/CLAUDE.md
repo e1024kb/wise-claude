@@ -143,7 +143,9 @@ Current actions (all standalone):
   of `/wise-commit`, `/wise-pr-create-auto` and `/wise-pr-watch-auto` and
   follows each procedure in sequence (read as a procedure, not invoked
   through the `Skill` tool). Between the commit and the PR it does its
-  own push, which sets the upstream of a new branch. It checks the branch and the GitHub remote before
+  own push, which sets the upstream of a new branch. On `main` or
+  `master` it first creates a feature branch (the ticket reference per
+  `references/branch-naming.md`, else `<type>/<slug>`). It checks the branch and the GitHub remote before
   it commits, never merges by itself (the engine's watch stage owns the
   merge) and never bypasses branch protection: a required approval ends
   the run as `SHIP: waiting-approval`.
