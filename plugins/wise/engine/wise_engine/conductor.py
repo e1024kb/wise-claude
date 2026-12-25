@@ -84,6 +84,17 @@ THREAD_SCOPE = (
     "do not do it: answer in one line that the conductor must start a new thread for it. "
     "You can send messages to other threads to ask about overlapping work."
 )
+# The done check: the conductor asks, the thread answers on one fixed first line.
+THREAD_DONE = (
+    "Done check: the conductor asks you if all of your work is done. "
+    "If it is done, first stop and archive each thread, session, subagent, background task and "
+    "engine run that you started. Then answer with this first line: `DONE: yes`. "
+    "Your thread code can come before it on that line (`C1 DONE: yes`). "
+    "`DONE: yes` means: each PR of this thread is merged or closed, your worktree has no "
+    "uncommitted or unpushed work, and nothing that you started still runs. "
+    "If something is open, answer `DONE: no` and list each open PR, task and child. "
+    "After `DONE: yes` the conductor checks your answer against GitHub and archives this thread."
+)
 # The gates of a thread that does its ticket without `ticket-auto`, in order.
 DIRECT_GATES = (
     "Plan: read the ticket and the code, then write a short plan with the acceptance criteria.",
@@ -232,6 +243,7 @@ DESKTOP_MESSAGE = ("SendMessage", "mcp__ccd_session_mgmt__send_message")
 T3_TOOL_PREFIXES = ("mcp__t3-code__", "mcp__t3_code__", "t3-code-direct.", "t3-code.")
 T3_START = "delegate_task"
 T3_MESSAGE = "t3_thread_send"
+T3_ORGANIZE = "t3_thread_organize"
 FALLBACK_NOTICE = (
     "Claude Desktop session tools are not available: threads run as background "
     "agents or wise engine runs, and the sidebar tree is not shown."
@@ -359,6 +371,10 @@ def invariants(state: Json) -> list[str]:
             if limit
             else []
         ),
+        "I9 Archive finished threads: ask a thread whose work looks finished if all is done."
+        " Archive it only after it answers `DONE: yes` and `verify` agrees (`conductor archive`)."
+        " Do not ask the user first. Tell the user each archive with the `ARCHIVED` line."
+        " Archive only the threads of this ledger.",
     ]
 
 
@@ -729,6 +745,12 @@ def update_child(state: Json, ref: str, /, **fields: Any) -> Json:
             fields[name] = [str(i) for i in items] if isinstance(items, list) else [str(items)]
     if "depends_on" in fields:
         fields["depends_on"] = _dependencies(state, child, fields["depends_on"])
+    if any(
+        name in fields and child.get(name) not in (None, "", fields[name])
+        for name in ("session_id", "pr")
+    ):
+        # Another thread or another PR: the answer and the check belong to the old one.
+        forget_done_check(child)
     child.update(fields)
     child["changed"] = int(time.time())
     return child
@@ -1065,6 +1087,7 @@ def build_ticket_brief(
         DIRECT_PAUSE if direct else TICKET_PAUSE,
         "",
         THREAD_SCOPE.format(ref=ref),
+        THREAD_DONE,
         "",
         f"Your conductor code is `{child['code']}`. Start every report and message with it.",
         REF_CODES,
@@ -1102,6 +1125,7 @@ def build_topic_brief(
         AUTONOMY,
         "",
         THREAD_SCOPE.format(ref=f"the topic `{child['ref']}`"),
+        THREAD_DONE,
         "",
         f"Your conductor code is `{child['code']}`. Start every report and message with it.",
         REF_CODES,
@@ -1183,8 +1207,18 @@ def unresolved_threads(graphql: Json | list[Json]) -> list[Json]:
     return rows
 
 
-def verify_child(state: Json, ref: str, pr: Json, checks: list[Json], threads: list[Json]) -> Json:
-    """Fold live PR facts into the ledger row; returns the verified view and nudges."""
+def verify_child(
+    state: Json,
+    ref: str,
+    pr: Json,
+    checks: list[Json],
+    threads: list[Json],
+    at: float | None = None,
+) -> Json:
+    """Fold live PR facts into the ledger row; returns the verified view and nudges.
+
+    `at`: when the fetch of these facts started. The default is now.
+    """
     child = find_child(state, ref)
     if child is None:
         raise ConductorError(f"{ref} has no thread in this conductor")
@@ -1261,6 +1295,10 @@ def verify_child(state: Json, ref: str, pr: Json, checks: list[Json], threads: l
         base_mismatch=base_mismatch,
         head=str(pr.get("headRefOid", "") or child.get("head", "")),
     )
+    # `archive` needs a check that is newer than the thread's `DONE: yes`.
+    # The time is the start of the fetch: facts from before the answer do not count.
+    # Not a whole second: the order of a check and an answer in one second must stay known.
+    child["verified_at"] = time.time() if at is None else at
     if state["setup"]["merge_policy"] == "never" and pr_state == "MERGED":
         nudges.append(
             "WARNING: the PR is merged although the merge policy is never. Tell the user."
@@ -1395,6 +1433,26 @@ def detect_mode(tools: list[str]) -> Json:
     if desktop:
         return {"mode": "desktop", "notice": ""}
     return {"mode": "fallback", "notice": FALLBACK_NOTICE}
+
+
+# The name must end with the action: `archive_session`, `thread_archive`. A name
+# such as `list_archived_sessions` or `unarchive_thread` reads or restores.
+ARCHIVE_TOOL_RE = re.compile(
+    r"(?:^|[^a-z])archive_(?:session|thread)s?$|(?:^|[^a-z])(?:session|thread)_archive$"
+)
+
+
+def archive_tool(tools: list[str]) -> str:
+    """The tool of this client that archives a thread, or "" when it has none.
+
+    T3 Code archives with `t3_thread_organize`. Another client counts only
+    when a tool name says that it archives a session or a thread.
+    """
+    names = sorted(t.strip() for t in tools if t.strip())
+    for name in names:
+        if any(name == prefix + T3_ORGANIZE for prefix in T3_TOOL_PREFIXES):
+            return name
+    return next((n for n in names if ARCHIVE_TOOL_RE.search(n.lower())), "")
 
 
 def reuse_warnings(state: Json) -> list[Json]:
@@ -1594,6 +1652,22 @@ def status_table(state: Json, now: int | None = None) -> str:
     human = human_items(state)
     if human:
         text += "\nNeeds a human:\n" + "\n".join(human) + "\n"
+    stale = stale_rows(state, now)
+    cleanup = [
+        f"{label} {', '.join(r['code'] for r in stale[key])}"
+        for key, label in (
+            ("ask", "ask if done:"),
+            ("waiting", "no answer yet:"),
+            ("silent", "no answer, look at the thread:"),
+            ("open", "not done:"),
+            ("archive", "verify, then archive:"),
+        )
+        if stale[key]
+    ]
+    if cleanup:
+        text += "\nThread cleanup: " + "; ".join(cleanup) + "\n"
+    if stale["archived"]:
+        text += "\nArchived threads:\n" + "\n".join(r["label"] for r in stale["archived"]) + "\n"
     return text
 
 
@@ -1614,6 +1688,255 @@ def human_items(state: Json) -> list[str]:
                 codes[key] = max(codes.values(), default=0) + 1
             out.append(f"N{codes[key]} {c['code']} {c['ref']}: {item}")
     return out
+
+
+# -- cleanup: archive the threads whose work is done --------------------------
+
+# A PR that reached one of these states needs no more work from its thread.
+END_STATES = ("merged", "closed")
+STALE_ACTIONS = ("ask", "waiting", "silent", "open", "archive", "archived")
+DONE_ANSWERS = ("yes", "no")
+# The thread ends its last turn (report, cleanup) before the conductor asks it.
+ARCHIVE_GRACE = 600
+# A thread that does not answer gets the question again after this time, at most
+# `ARCHIVE_MAX_ASKS` times in all. Each question can start a new task of the thread.
+ARCHIVE_REASK = 3600
+ARCHIVE_MAX_ASKS = 2
+# The limit for all questions to one thread, with or without an answer.
+ARCHIVE_ASK_LIMIT = 5
+# The `seen` call for an answer can come this long after `done-answer`.
+ANSWER_SLACK = 60
+ARCHIVE_LABEL = "ARCHIVED"
+
+
+def stale_action(child: Json, now: int | None = None) -> str:
+    """What the cleanup does next with one row.
+
+    `ask`: the work looks finished, ask the thread. `waiting`: asked, no answer
+    yet. `silent`: asked `ARCHIVE_MAX_ASKS` times with no answer, or
+    `ARCHIVE_ASK_LIMIT` times in all, so a human looks.
+    `open`: the thread said no. `archive`: the thread said yes, so verify and
+    archive. `archived`: done. "" for a row with no thread or with work.
+    """
+    if child.get("archived"):
+        return "archived"
+    if not child.get("session_id"):
+        return ""
+    now = int(time.time()) if now is None else now
+    answer = child.get("done_answer") or {}
+    asks = int(child.get("done_asks") or 0)
+    if answer:
+        if not reported_after_answer(child):
+            return "archive" if answer.get("answer") == "yes" else "open"
+        # A new report makes the answer old, also a `DONE: yes`: ask again.
+        return "ask" if asks < ARCHIVE_ASK_LIMIT else "silent"
+    asked = int(child.get("done_asked") or 0)
+    if asked:
+        if now - asked < ARCHIVE_REASK:
+            return "waiting"
+        return "ask" if asks < ARCHIVE_MAX_ASKS else "silent"
+    return "ask" if child.get("state") in END_STATES else ""
+
+
+def reported_after_answer(child: Json) -> bool:
+    """True when the thread reported again after its answer to the done check.
+
+    The `seen` call for the answer itself can come a moment after `done-answer`:
+    that is not a new report.
+    """
+    answer = child.get("done_answer") or {}
+    return int(child.get("last_seen") or 0) > float(answer.get("at") or 0) + ANSWER_SLACK
+
+
+def archive_label(child: Json) -> str:
+    """The fixed line that tells the user about one archived thread."""
+    archived = child.get("archived") or {}
+    pr = f" | PR {child['pr']} {child.get('state')}" if child.get("pr") else ""
+    where = (
+        "thread archived in the client"
+        if archived.get("host")
+        else "ledger mark only: archive the thread by hand"
+    )
+    note = f" | {archived['note']}" if archived.get("note") else ""
+    title = child.get("title") or child["ref"]
+    return f"{ARCHIVE_LABEL} {child['code']} {child['ref']}: {title}{pr} | {where}{note}"
+
+
+def stale_rows(
+    state: Json, now: int | None = None, mark: bool = False, refs: list[str] | None = None
+) -> Json:
+    """The rows of the cleanup, by next action.
+
+    `mark`: the conductor sends the question now, to the `ask` rows in `refs`
+    (a ref or a code), or to each `ask` row when `refs` is empty.
+    """
+    now = int(time.time()) if now is None else now
+    for ref in refs or []:
+        _thread_row(state, ref)
+    out: Json = {key: [] for key in STALE_ACTIONS}
+    for child in state["children"]:
+        action = stale_action(child, now)
+        if not action:
+            continue
+        row: Json = {
+            "code": child.get("code", ""),
+            "ref": child["ref"],
+            "kind": child["kind"],
+            "session_id": child.get("session_id", ""),
+            "pr": child.get("pr"),
+            "state": child.get("state"),
+            "pins": list(child.get("pins") or []),
+        }
+        if action == "archived":
+            row["label"] = archive_label(child)
+        if action == "ask" and mark and (not refs or {child["ref"], row["code"]} & set(refs)):
+            child["done_asked"] = now
+            child["done_asks"] = int(child.get("done_asks") or 0) + 1
+            child.pop("done_answer", None)
+        out[action].append(row)
+    return out
+
+
+def done_events(state: Json, now: int) -> list[Json]:
+    """One `done-check` event for each row that the conductor must ask now.
+
+    The event only tells the conductor: `stale --mark` records the question.
+    Each row gets one event per question and per report of its thread, so a
+    lost event waits for the next `stale` call, not for a new event.
+    """
+    events = []
+    for child in state["children"]:
+        seen = int(child.get("last_seen") or child.get("added") or now)
+        flag = f"{int(child.get('done_asks') or 0)}:{seen}"
+        if stale_action(child, now) != "ask" or now - seen < ARCHIVE_GRACE:
+            continue
+        if child.get("done_flag") == flag:
+            continue
+        child["done_flag"] = flag
+        events.append(
+            {
+                "kind": "done-check",
+                "code": child.get("code", ""),
+                "ref": child["ref"],
+                "pr": child.get("pr"),
+                "session_id": child.get("session_id", ""),
+                "text": "the work of this thread looks finished: ask it if all is done",
+                "group": pr_group(child),
+            }
+        )
+    return events
+
+
+def _thread_row(state: Json, ref: str) -> Json:
+    child = find_child(state, ref)
+    if child is None:
+        raise ConductorError(f"{ref} has no thread in this conductor")
+    return child
+
+
+def record_done(
+    state: Json, ref: str, answer: str, note: str = "", now: float | None = None
+) -> Json:
+    """Record the first line of the thread's answer to the done check."""
+    child = _thread_row(state, ref)
+    if answer not in DONE_ANSWERS:
+        raise ConductorError(f"answer: {answer!r} is not one of {', '.join(DONE_ANSWERS)}")
+    if not child.get("session_id"):
+        raise ConductorError(f"{child['ref']} has no thread: nothing answered")
+    if child.get("archived"):
+        raise ConductorError(f"{child['ref']} is archived already")
+    at = time.time() if now is None else now
+    now = int(at)
+    child["done_answer"] = {"answer": answer, "at": at, "note": note.strip()[:300]}
+    child.setdefault("done_asked", now)
+    # A check from before the answer proves nothing about it: `archive` needs a new one.
+    child.pop("verified_at", None)
+    # The answer is a report of the thread: it also resets the stall timer.
+    child["last_seen"] = max(int(child.get("last_seen") or 0), now)
+    return child
+
+
+def archive_child(
+    state: Json,
+    ref: str,
+    host: bool = False,
+    pins_checked: bool = False,
+    note: str = "",
+    now: int | None = None,
+    check: bool = False,
+) -> Json:
+    """Mark a row as archived. Refuse until the thread said yes and the facts agree.
+
+    `check` runs the same refusals and writes nothing: the conductor calls it
+    before it archives the thread in the client.
+    """
+    child = _thread_row(state, ref)
+    name = f"{child['code']} {child['ref']}"
+    if child.get("archived"):
+        raise ConductorError(f"{name} is archived already")
+    answer = child.get("done_answer") or {}
+    if answer.get("answer") != "yes":
+        raise ConductorError(
+            f"{name}: the thread did not answer `DONE: yes`. Ask it, then record the answer"
+            " with `done-answer`"
+        )
+    if reported_after_answer(child):
+        raise ConductorError(
+            f"{name}: the thread reported again after its `DONE: yes`. Ask it again"
+            " (`stale --mark`), then record the new answer"
+        )
+    has_pr = child.get("pr") is not None
+    row_state = child.get("state")
+    if (child["kind"] == "ticket" or has_pr) and row_state not in END_STATES:
+        raise ConductorError(
+            f"{name}: the row is {row_state}. Only a merged or closed row can be archived"
+        )
+    if has_pr:
+        # A check that started at the same instant as the answer can be older: refuse it.
+        if float(child.get("verified_at") or 0) <= float(answer.get("at") or 0):
+            raise ConductorError(
+                f"{name}: verify PR {child['pr']} again after the answer of the thread (`verify`)"
+            )
+        if row_state == "merged":
+            verdict = (child.get("ci") or {}).get("verdict")
+            if verdict != "green":
+                raise ConductorError(f"{name}: PR {child['pr']} is merged but its CI is {verdict}")
+            if child.get("open_threads"):
+                raise ConductorError(
+                    f"{name}: PR {child['pr']} has {child['open_threads']} unresolved review thread(s)"
+                )
+    if child.get("pins") and not pins_checked:
+        raise ConductorError(
+            f"{name}: the row has pins ({len(child['pins'])}). Check each pinned PR and fact,"
+            " then pass --pins-checked"
+        )
+    if check:
+        return {"ref": child["ref"], "code": child["code"], "ok": True}
+    now = int(time.time()) if now is None else now
+    child["archived"] = {"at": now, "host": bool(host), "note": note.strip()[:300]}
+    if row_state not in END_STATES:
+        # A topic thread with no PR: the row ends here, so it takes no slot and does not stall.
+        # `unarchive` puts the state back.
+        child["archived"]["prior_state"] = row_state
+        child["state"] = "closed"
+    return {"ref": child["ref"], "code": child["code"], "label": archive_label(child)}
+
+
+def unarchive_child(state: Json, ref: str) -> Json:
+    """The user restored a thread: forget the archive mark and the done check."""
+    child = _thread_row(state, ref)
+    prior = (child.get("archived") or {}).get("prior_state")
+    if prior in CHILD_STATES:
+        child["state"] = prior
+    forget_done_check(child)
+    child.pop("archived", None)
+    return child
+
+
+def forget_done_check(child: Json) -> None:
+    """Drop the question, the answer and the check of the done check."""
+    for key in ("done_answer", "done_asked", "done_asks", "done_flag", "verified_at"):
+        child.pop(key, None)
 
 
 # -- tracker: background watcher of threads and PRs -------------------------
@@ -1732,8 +2055,16 @@ def stall_events(state: Json, now: int) -> list[Json]:
     return events
 
 
-def apply_facts(state: Json, facts: Mapping[str, Json], now: int | None = None) -> list[Json]:
-    """Fold one pass of fetched PR facts into the ledger; return the change events."""
+def apply_facts(
+    state: Json,
+    facts: Mapping[str, Json],
+    now: int | None = None,
+    fetched_at: float | None = None,
+) -> list[Json]:
+    """Fold one pass of fetched PR facts into the ledger; return the change events.
+
+    `fetched_at`: when the fetch of `facts` started.
+    """
     now = int(time.time()) if now is None else now
     events: list[Json] = []
     for ref, fact in facts.items():
@@ -1743,7 +2074,7 @@ def apply_facts(state: Json, facts: Mapping[str, Json], now: int | None = None) 
         before = _snapshot(child)
         threads = unresolved_threads(fact.get("threads") or {})
         try:
-            verify_child(state, ref, fact["pr"], fact.get("checks") or [], threads)
+            verify_child(state, ref, fact["pr"], fact.get("checks") or [], threads, fetched_at)
         except ConductorError as error:
             if child.get("mismatch") == str(error):
                 continue  # reported on an earlier pass
@@ -1763,7 +2094,7 @@ def apply_facts(state: Json, facts: Mapping[str, Json], now: int | None = None) 
         if after["head"] and after["head"] != before["head"]:
             child["last_seen"] = now  # a new push is thread activity
         events.extend(change_events(before, after, child))
-    return events + stall_events(state, now) + reuse_events(state)
+    return events + stall_events(state, now) + reuse_events(state) + done_events(state, now)
 
 
 def tracked(state: Json) -> list[Json]:
@@ -1923,6 +2254,7 @@ def watch(
             with locked(conductor_id, cwd, env):
                 rows = tracked(load(conductor_id, cwd, env))
             facts: dict[str, Json] = {}
+            fetch_start = clock()
             errors: list[str] = []
             for row in rows:
                 try:
@@ -1931,7 +2263,7 @@ def watch(
                     errors.append(f"{row['ref']}: {error}")
             with locked(conductor_id, cwd, env):
                 state = load(conductor_id, cwd, env)
-                events = apply_facts(state, facts, int(clock()))
+                events = apply_facts(state, facts, int(clock()), fetch_start)
                 save(state, env)
             for event in events:
                 print(_event_line(event), file=out, flush=True)
@@ -2033,6 +2365,20 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--review-threads-json", "--threads-json", dest="threads_json", required=True)
     action("seen").add_argument("--ref", required=True)
     action("next")
+    sub = action("stale")
+    sub.add_argument("--mark", action="store_true")
+    sub.add_argument("--ref", action="append", default=[])
+    sub = action("done-answer")
+    sub.add_argument("--ref", required=True)
+    sub.add_argument("--answer", required=True, choices=DONE_ANSWERS)
+    sub.add_argument("--note", default="")
+    sub = action("archive")
+    sub.add_argument("--ref", required=True)
+    sub.add_argument("--host-archived", action="store_true")
+    sub.add_argument("--pins-checked", action="store_true")
+    sub.add_argument("--check", action="store_true")
+    sub.add_argument("--note", default="")
+    action("unarchive").add_argument("--ref", required=True)
     sub = action("watch")
     sub.add_argument("--once", action="store_true")
     sub.add_argument("--max-minutes", type=int, default=DEFAULT_MAX_MINUTES)
@@ -2084,7 +2430,11 @@ def _brief(args: argparse.Namespace, state: Json) -> Any:
 def _run(args: argparse.Namespace, env: Mapping[str, str] | None) -> Any:
     if args.action == "mode":
         tools = args.tools.split(",")
-        return {**detect_mode(tools), **messaging_state(tools, env)}
+        return {
+            **detect_mode(tools),
+            **messaging_state(tools, env),
+            "archive_tool": archive_tool(tools),
+        }
     if args.action == "latest":
         return latest(args.cwd, env)
     if args.action == "rules":
@@ -2154,6 +2504,21 @@ def _run_state(args: argparse.Namespace, env: Mapping[str, str] | None) -> Any:
         result = update_child(state, args.ref, **(_read_json(args.fields_json, {}) or {}))
     elif args.action == "seen":
         result = mark_seen(state, args.ref)
+    elif args.action == "stale":
+        result = stale_rows(state, mark=args.mark, refs=args.ref)
+    elif args.action == "done-answer":
+        result = record_done(state, args.ref, args.answer, args.note)
+    elif args.action == "archive":
+        result = archive_child(
+            state,
+            args.ref,
+            args.host_archived,
+            args.pins_checked,
+            args.note,
+            check=args.check,
+        )
+    elif args.action == "unarchive":
+        result = unarchive_child(state, args.ref)
     elif args.action == "verify":
         threads = unresolved_threads(_read_json(args.threads_json, {}) or {})
         pr, checks = _read_json(args.pr_json, {}), _read_json(args.checks_json, [])

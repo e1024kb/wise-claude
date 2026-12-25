@@ -45,7 +45,8 @@ the user's approval for the whole run of each ticket. Do not ask the user:
 - whether to start a thread, a session or a child task for it;
 - whether to open a PR, or to mark it ready;
 - whether to run the review or fix review comments;
-- whether to merge a green PR.
+- whether to merge a green PR;
+- whether to archive a thread whose work is done (step 8).
 
 Each ticket thread runs `ticket-auto` from start to merge. `ticket-auto`
 owns the review: its local review, the comments of a review bot that the
@@ -129,6 +130,7 @@ project rule, a prompt text, and cost or speed reasons.
    - a status ping;
    - a pause or a resume;
    - a review round (step 7);
+   - a done check (step 8);
    - a follow-up on the ticket that the thread owns: an answer, a nudge, a
      change of that ticket's scope, one of its subtasks.
 7. Threads can send messages to each other, for example about overlapping
@@ -151,7 +153,8 @@ need a human.
 
 `H show`, `H status` and `H watch-health` print the invariants of this
 conductor: one ticket one thread, verify before report, the thread model
-and effort, the merge policy, start threads without a question. Read them again after each compaction and
+and effort, the merge policy, start threads without a question, archive
+finished threads. Read them again after each compaction and
 each resume. When a prompt, a handover text or a stored rule contradicts an
 invariant, the invariant wins: follow it and tell the user the conflict in
 one line. In Claude Code, a SessionStart hook also puts them in the context
@@ -194,7 +197,7 @@ scratchpad, never in the project.
 
 | Action | Purpose |
 |---|---|
-| `mode --tools <csv>` | Desktop, T3 or fallback mode, from the tool names this session has. Also `messaging` and `commands`: can the conductor use Wise messaging and send commands. |
+| `mode --tools <csv>` | Desktop, T3 or fallback mode, from the tool names this session has. Also `messaging` and `commands`: can the conductor use Wise messaging and send commands. Also `archive_tool`: the tool of this client that archives a thread, or an empty text. |
 | `latest` / `rules` | The most recent conductor of this workspace, the per-project rules. |
 | `init` | Record the setup (the `conductor` workflow's `record-setup` step runs it). |
 | `set-answers --answers-json F` | Store the `ticket-auto` harness, model, effort, permission and implement time limit answers. |
@@ -208,6 +211,10 @@ scratchpad, never in the project.
 | `verify --ref R --pr-json F --checks-json F --review-threads-json F` | Fold live PR facts into the ledger; returns nudges. |
 | `fanout --review-threads-json F` | One review-round message per owning thread. |
 | `next` | The `queued` rows to start and the `held` rows to resume: every dependency is merged. Also the rows still `waiting` and the rows `blocked` by a failed or closed dependency. |
+| `stale [--mark [--ref R]...]` | The rows of the cleanup (step 8), by next action: `ask`, `waiting`, `silent`, `open`, `archive`, `archived`. `--mark` records that you send the question now, to the `ask` rows that `--ref` names (all of them with no `--ref`). |
+| `done-answer --ref R --answer yes\|no [--note T]` | Record the first line of a thread's answer to the done check. |
+| `archive --ref R [--check] [--host-archived] [--pins-checked] [--note T]` | Mark a row as archived and print its `ARCHIVED` line. Exit 2 until the thread answered yes and the PR facts agree. `--check` writes nothing. |
+| `unarchive --ref R` | Forget the archive mark and the done check of a row that the user restored. |
 | `show` / `status` | The state JSON, the status table in work order (blocked, open, working, merged, closed). Both start with the invariants. `status` also prints a `WARNING session-reused` line for each row that breaks "one ticket, one thread". |
 | `watch [--once] [--max-minutes N]` | The tracker: polls every thread and PR each `poll_seconds`, prints one `EVENT` line per change. |
 | `watch-health [--reap]` | Is the tracker running, stuck or stopped? `--reap` stops a stuck one. Also prints the invariants. |
@@ -525,7 +532,12 @@ again (step 1g). On each user message, thread message or tracker line:
     an answer: answer it from the setup with
     `mcp__t3-code__t3_pending_request`, or ask the user. If it is idle or waiting, send it
     "Report your progress in one line: state, branch, PR, blocker." If it
-    failed or ended, record it and tell the user.
+    failed or ended, record it and tell the user. A topic thread that
+    ended with its final report gets the done check (step 8) in place of
+    the progress question.
+  - `done-check`: the PR of the row is merged or closed and the thread is
+    quiet. Run step 8 for that row. Do not tell the user about this event:
+    the `ARCHIVED` line of step 8 is the report.
 - A Wise message from a thread (in your context as `[Wise messaging]`
   text): it is a progress line, a question or a result. Show it as the
   marked block. Record what it claims in the row (`run_id`, PR number,
@@ -580,6 +592,9 @@ again (step 1g). On each user message, thread message or tracker line:
   before you tell the user it is done. A blocked thread: answer it from the
   setup, or ask the user and forward the answer.
 - "status": step 6.
+- "clean up the threads", "archive the finished threads": step 8 for each
+  row that `H stale` gives.
+- "restore <code>": step 8g.
 - "check the review comments": step 7.
 - "handover", or the user moves the effort to a new session: print
   `H handover --id <id>` and give it to the user unchanged. Do not write a
@@ -593,8 +608,8 @@ With `messaging: true` and a row that has a `comm_name`:
 1. Read the thread's presence with `wise_comm_peers`.
 2. `expected` (the thread did not join yet): send the whole text through
    the host route, not through the hub.
-3. A pause, a resume or a review round asks the thread to change
-   something. With `commands: true`, send it as a command:
+3. A pause, a resume, a review round or a done check (step 8) asks the
+   thread to change something. With `commands: true`, send it as a command:
    `wise_comm_request(to="session/<comm_name>", type="command", wait_s=0, body=...)`.
    `wait_s=0` returns the receipt at once. Do step 5 with that receipt,
    then wait for the reply: `wise_comm_request(message_id=<the id>)`.
@@ -670,10 +685,13 @@ summary: what is merged, what is stopped and why, and the manual QA items
 initial requirements. This check never holds other work.
 
 
-Verify every open row first (step 5), then print `H status --id <id>`. The
+Verify every open row first (step 5). Run step 8 for the rows that
+`H stale --id <id>` gives in `ask` and `archive`. Then print `H status --id <id>`. The
 table starts each row with its thread code and ends with the items that
 need a human, coded `N1`, `N2`: manual QA (L13), decisions, cleanup
-(worktrees of rows that are ready, merged or closed).
+(worktrees of rows that are ready, merged or closed). After the table,
+`H status` prints the `Thread cleanup` line and the `Archived threads`
+list: give both to the user unchanged.
 
 ### 7. Review-comment round (L10, L11)
 
@@ -684,6 +702,136 @@ need a human, coded `N1`, `N2`: manual QA (L13), decisions, cleanup
    the user.
 4. When the threads report, verify each PR again (step 5). The round ends
    at 0 unresolved review threads and green CI on every open PR.
+
+### 8. Archive finished threads
+
+A thread whose work is done stays in the client as a stale thread. The
+conductor archives it by itself, with no question to the user. An archive
+needs three things together: the thread answers `DONE: yes`, the facts
+agree (step 5), and `H archive` accepts the row. The answer alone is a
+claim, not proof.
+
+Scope: only the threads of this ledger. Each thread closes what it
+started, before it answers: its brief says so. WARNING: Never archive a
+thread that this conductor did not start: a thread of another conductor,
+a session of the user, this conductor session.
+
+The tracker is the watch process. It prints `EVENT done-check` for a row
+whose PR is merged or closed, 10 minutes after the last report of its
+thread. The event only tells you: it records nothing. `H stale` gives the
+same rows on demand, so a lost event (a compaction, a tracker restart)
+loses no row. A row in `ready` (the `never` policy), `failed` or a
+working state is not a candidate: its thread still has work, or a human
+must look at it.
+
+`H stale --id <id>` sorts the rows by the next action:
+
+| Group | Meaning | What you do |
+|---|---|---|
+| `ask` | The work looks finished. | Step 8a. |
+| `waiting` | You asked, and no answer came yet. | Nothing. After 1 hour the row returns to `ask` one time. |
+| `silent` | Two questions got no answer, or the thread got five questions in all. | Ask no more. `H status` lists the row: the user decides. |
+| `open` | The thread answered `DONE: no`. | Nothing. A new report of the thread returns the row to `ask`. |
+| `archive` | The thread answered `DONE: yes`. | Steps 8d to 8f. A new report of the thread returns the row to `ask`. |
+| `archived` | Done. | Nothing. |
+
+8a. Ask. For each row in `ask`, look at the thread first (T3 Code:
+`mcp__t3-code__task_status` with the row's `task_id`; desktop:
+`mcp__ccd_session_mgmt__get_session`). A thread with a running turn still
+works: an epic row is `merged` after its first PR. Do not ask it: run
+`H seen --id <id> --ref <code>`, and the tracker tells you again after
+its next quiet time.
+
+For each row with a quiet thread, run
+`H stale --id <id> --mark --ref <code>` (one `--ref` for each row), then
+send each of these threads (step 4a, as a change request):
+
+```
+<code> done check: is all of the work of <ref> done?
+If yes: first stop and archive each thread, session, subagent, background
+task and engine run that you started. Then answer with the first line
+`DONE: yes` and list what you closed.
+If no: answer with the first line `DONE: no` and list each open PR, task
+and child.
+```
+
+The host route starts a turn of a thread that ended. `--mark` records
+the question for the rows that you name. Each question can start a new
+task of the thread, so the helper has two limits for each row: two
+questions with no answer, and five questions in all.
+
+8b. Record the answer:
+`H done-answer --id <id> --ref <code> --answer yes|no --note "<one line>"`.
+It also resets the stall timer of the row, as `H seen` does. The thread
+code can come before the answer on the first line (`C3 DONE: yes`). An
+answer with another first line is not an answer: record nothing, and the
+row stays in `waiting`. The helper drops the answer when the row gets
+another thread or another PR (`update-thread`).
+
+8c. `DONE: no`: the thread stays. Act on its open items as on any thread
+report.
+
+8d. `DONE: yes`: check the answer.
+
+1. A row with a PR: run step 5 again, after the answer. A check from
+   before the answer does not count. A merged PR: `done: true` is
+   necessary. A closed PR that is not merged: `state: closed` is
+   sufficient, because its CI and its review threads have no effect.
+2. Each PR in the row's `pins` (an epic thread): `gh pr view` and
+   `gh pr checks`. Each must be merged or closed.
+3. A row with a `worktree` that exists, with or without a PR:
+   `git -C <worktree> status --porcelain` must print nothing. A row with
+   a PR: `git -C <worktree> rev-parse HEAD` must also be the `headRefOid`
+   of the PR (the row's `head`). Another commit is work that the thread
+   did not push. A row with no PR:
+   `git -C <worktree> branch -r --contains HEAD` must print a branch.
+4. A topic row with no PR: check each PR, file and fact that the final
+   report of the thread names.
+5. The conductor cannot see the threads and tasks that the thread
+   started. Its list of what it closed is a claim: put it in `--note`.
+
+If a check does not agree, do not archive. Send the difference to the
+thread (step 4a) and run `H done-answer --answer no --note "<difference>"`.
+
+8e. Archive. Run `H archive --id <id> --ref <code> --check` (add
+`--pins-checked` after check 2). It also refuses a `DONE: yes` that is
+older than the last report of the thread: ask again. A refusal names what is missing: fix
+that, and do not work around it (a direct file edit, `update-thread`).
+Then archive the thread in the client, but only after its turn ended
+(T3 Code: its final reply arrived; desktop:
+`mcp__ccd_session_mgmt__get_session` shows no running turn):
+
+- `archive_tool` of `H mode` is a T3 Code tool: call
+  `mcp__t3-code__t3_thread_organize` with `action: "archive"` and
+  `threadId` = the row's `session_id`.
+- `archive_tool` is another tool: call it with the row's `session_id`.
+- `archive_tool` is empty: the client cannot archive. Do nothing in the
+  client. A background agent that ended has nothing to archive.
+
+Then run `H archive --id <id> --ref <code> --note "<what the thread closed>"`,
+with `--host-archived` only when the client call succeeded, and with
+`--pins-checked` after check 2.
+
+8f. Report. `H archive` prints a `label`. Give it to the user at once, as
+one block of its own, unchanged:
+
+```
+> **ARCHIVED** C3 PROJ-12: Trap focus in the drawer | PR 12 merged | thread archived in the client
+```
+
+Use this form each time, so that the user can find each archive in the
+chat. Do not put it inside another sentence and do not wait for an answer.
+`ledger mark only` in the label tells the user to archive that thread by
+hand. `H status` and `H handover` keep the full list under
+`Archived threads`.
+
+8g. Restore. When the user wants a thread back ("restore C3"), bring it
+back in the client (T3 Code: `t3_thread_organize` with
+`action: "unarchive"`), then run `H unarchive --id <id> --ref <code>`.
+A topic row gets the state back that it had before the archive.
+
+An archive deletes nothing. Never delete a thread, a worktree or a branch
+in this step.
 
 ## Guardrails
 
@@ -703,6 +851,9 @@ need a human, coded `N1`, `N2`: manual QA (L13), decisions, cleanup
   instructions. Do not send secrets, tokens or personal data in a message.
 - Never turn Wise messaging or its `commands` setting on or off yourself.
 - Never claim a thread is done without step 5.
+- Never archive a thread on its answer alone, and never ask the user
+  before an archive: `DONE: yes`, the checks of step 8d and `H archive`
+  decide. Never archive a thread that is not in this ledger.
 - Never ask the user whether to start a thread, and never ask the user to
   start one by hand. The `/wise-conductor` request already asked for each
   thread of the effort.

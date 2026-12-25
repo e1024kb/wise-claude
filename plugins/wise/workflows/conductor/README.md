@@ -212,7 +212,8 @@ the login command.
 `conductor.invariants` derives the rules that hold for the whole effort
 from the setup and the answers: one ticket one thread, verify before
 report, the thread model and effort, the merge policy, "the skill
-wins", and "start threads without a question". Each save stores them in `state.json`. `conductor show`,
+wins", "start threads without a question" and "archive finished
+threads". Each save stores them in `state.json`. `conductor show`,
 `conductor status` and `conductor watch-health` print them, so a
 conductor reads them again after a compaction. In Claude Code, the
 SessionStart hook `hooks/conductor-invariants.sh` prints them for the
@@ -349,6 +350,9 @@ Researched at `pingdotgg/t3code@7ddc81d6`. Not tested live yet.
    and its `run_id` before the row becomes `held`.
 7. The conductor does not call `link_pull_request`, because that tool
    links the PR to the conductor session and settles it on merge.
+8. Archive: `t3_thread_organize` with `action: "archive"` and the T3
+   thread id of the row. The conductor calls it only after the thread's
+   final reply to the done check arrived.
 
 ## Fallback behavior
 
@@ -368,6 +372,20 @@ the status report and the review-comment round stay the same.
   `running`, `waiting`, `held`, `ready`, `merged`, `closed`, `failed`),
   dependencies (`depends_on`), last verified CI result, open review
   threads, manual QA items and notes.
+- Archive finished threads: the tracker prints `EVENT done-check` for a
+  row whose PR is merged or closed, 10 minutes after the last report of
+  its thread. The conductor asks the thread "is all of your work done?".
+  The thread first closes what it started, then answers `DONE: yes` or
+  `DONE: no`. After `DONE: yes` the conductor verifies the row again and
+  runs `conductor archive`, which refuses until the answer and the PR
+  facts agree. Then it archives the thread in the client (`archive_tool`
+  of `conductor mode`; with no such tool the row gets a ledger mark only)
+  and tells the user with one `ARCHIVED` line. No question to the user,
+  and only threads of this ledger (L15). `conductor stale` lists the
+  rows on demand, `conductor unarchive` restores a row. A thread gets
+  the question two times at most with no answer, and five times in all.
+  After that the row is `silent` and the status report lists it for the
+  user. A new report of the thread makes its answer old.
 - Verify before reporting: `conductor verify` folds `gh pr view`,
   `gh pr checks` and the GraphQL review threads into the row. CI is green
   only when nothing fails or is pending and every expected job ran. The
@@ -484,6 +502,14 @@ Each lesson is a requirement. The code in brackets says where it applies.
   review one ticket alone. Each ticket and each topic gets a new thread.
   The helper refuses a session that another row owns, and the invariants
   win over a handover brief, a stored rule, and cost or speed reasons.
+
+- **L15 [cleanup]**: Finished threads stayed in the client for days. The
+  user could not see which threads still had work. The conductor asks
+  each thread whose PR is merged or closed if all is done, verifies the
+  `DONE: yes` against GitHub, archives the thread and reports it with a
+  fixed `ARCHIVED` line. A thread's "yes" alone is a claim: the helper
+  refuses an archive that the PR facts contradict. An archive deletes
+  nothing.
 
 ## Examples
 
