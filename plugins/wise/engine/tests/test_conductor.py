@@ -1518,6 +1518,10 @@ def merged_row(state, ref="PROJ-1", **over):
     return c.find_child(state, ref)
 
 
+def verify_again(state, ref="PROJ-1", **pr):
+    c.verify_child(state, ref, open_pr(state="MERGED", **pr), checks("pass"), [])
+
+
 def test_the_tracker_tells_about_a_finished_thread_once(repo, env):
     state = make(repo, env)
     row = merged_row(state)
@@ -1592,10 +1596,22 @@ def test_archive_needs_the_yes_of_the_thread(repo, env):
 def test_archive_needs_a_check_that_is_newer_than_the_answer(repo, env):
     state = make(repo, env)
     row = merged_row(state)
-    c.record_done(state, "PROJ-1", "yes", now=row["verified_at"] + 10)
+    answered = row["verified_at"]
+    c.record_done(state, "PROJ-1", "yes", now=answered)
+    # A check in the same second, but from before the answer, does not count.
+    assert "verified_at" not in row
     with pytest.raises(c.ConductorError, match="verify PR 5 again"):
         c.archive_child(state, "PROJ-1")
-    row["verified_at"] += 20
+    # Facts that the tracker fetched before the answer do not count.
+    c.apply_facts(
+        state,
+        {"PROJ-1": {"pr": open_pr(state="MERGED"), "checks": checks("pass")}},
+        now=answered + 5,
+        fetched_at=answered - 5,
+    )
+    with pytest.raises(c.ConductorError, match="verify PR 5 again"):
+        c.archive_child(state, "PROJ-1")
+    verify_again(state)
     assert c.archive_child(state, "PROJ-1", check=True) == {
         "ref": "PROJ-1",
         "code": "C1",
@@ -1614,7 +1630,7 @@ def test_archive_needs_a_check_that_is_newer_than_the_answer(repo, env):
 def test_archive_refuses_a_yes_that_the_facts_contradict(repo, env):
     state = make(repo, env)
     c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a")
-    c.record_done(state, "PROJ-1", "yes", now=1)
+    c.record_done(state, "PROJ-1", "yes")
     with pytest.raises(c.ConductorError, match="Only a merged or closed row"):
         c.archive_child(state, "PROJ-1")
     c.verify_child(state, "PROJ-1", open_pr(state="MERGED"), checks("pass", "fail"), [])
@@ -1640,6 +1656,53 @@ def test_a_topic_row_ends_when_it_is_archived(repo, env):
     assert row["state"] == "closed"
     assert "ledger mark only" in label and label.endswith("2 child agents closed")
     assert c.stall_events(state, 10**10) == []
+    # A restored topic thread works again: the row gets its state back.
+    c.unarchive_child(state, "docs")
+    assert row["state"] == "running" and "archived" not in row
+
+
+def test_a_new_report_after_yes_needs_a_new_answer(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    c.record_done(state, "PROJ-1", "yes", now=1000)
+    verify_again(state)
+    c.mark_seen(state, "PROJ-1", now=1000 + c.ANSWER_SLACK)
+    assert c.stale_action(row) == "archive"
+    c.mark_seen(state, "PROJ-1", now=2000)
+    assert c.stale_action(row) == "ask"
+    with pytest.raises(c.ConductorError, match="reported again"):
+        c.archive_child(state, "PROJ-1")
+
+
+def test_the_questions_to_one_thread_have_a_limit(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    for n in range(c.ARCHIVE_ASK_LIMIT):
+        at = 10**10 + 1000 * (n + 1)
+        assert c.stale_action(row, at) == "ask"
+        c.stale_rows(state, now=at, mark=True)
+        c.record_done(state, "PROJ-1", "no", now=at + 1)
+        assert c.stale_action(row, at + 2) == "open"
+        c.mark_seen(state, "PROJ-1", now=at + 500)
+    assert row["done_asks"] == c.ARCHIVE_ASK_LIMIT
+    assert c.stale_action(row, 10**11) == "silent"
+    assert c.done_events(state, 10**11) == []
+
+
+def test_a_new_thread_or_pr_drops_the_old_answer(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    c.record_done(state, "PROJ-1", "yes")
+    verify_again(state)
+    c.update_child(state, "PROJ-1", pr=5, title="same PR")
+    assert c.stale_action(row) == "archive" and "verified_at" in row
+    c.update_child(state, "PROJ-1", pr=6)
+    assert "done_answer" not in row and "verified_at" not in row
+    c.record_done(state, "PROJ-1", "yes")
+    c.update_child(state, "PROJ-1", session_id="local_other")
+    assert "done_answer" not in row and c.stale_action(row) == "ask"
+    with pytest.raises(c.ConductorError, match="did not answer"):
+        c.archive_child(state, "PROJ-1")
 
 
 def test_archive_keeps_the_dependency_order_and_the_session(repo, env):
@@ -1647,6 +1710,7 @@ def test_archive_keeps_the_dependency_order_and_the_session(repo, env):
     row = merged_row(state)
     c.add_child(state, "ticket", "PROJ-2", base="main", state="queued", depends_on=["C1"])
     c.record_done(state, "PROJ-1", "yes", now=row["verified_at"])
+    verify_again(state)
     c.archive_child(state, "PROJ-1")
     assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-2"]
     assert row["session_id"] == "local_PROJ-1"
@@ -1672,6 +1736,7 @@ def test_status_and_stale_show_the_cleanup(repo, env):
     assert "no answer yet: C1" in c.status_table(state, 78)
     c.record_done(state, "PROJ-1", "yes", now=row["verified_at"])
     assert "verify, then archive: C1" in c.status_table(state)
+    verify_again(state)
     c.archive_child(state, "PROJ-1", host=True)
     table = c.status_table(state)
     assert "Archived threads:\nARCHIVED C1 PROJ-1: " in table and "Thread cleanup" not in table
@@ -1708,6 +1773,15 @@ def test_the_archive_tool_of_the_client_is_detected():
     assert c.archive_tool(["mcp__x__archive_session"]) == "mcp__x__archive_session"
     assert c.archive_tool(["mcp__ccd_session_mgmt__get_session", "Bash", "archive"]) == ""
     assert c.archive_tool(["mcp__x__unarchive_session"]) == ""
+    for read_only in (
+        "mcp__t3-code__t3_thread_list_archived",
+        "mcp__x__list_archived_sessions",
+        "mcp__x__archive_session_status",
+        "mcp__x__is_thread_archived",
+    ):
+        assert c.archive_tool([read_only]) == ""
+    assert c.archive_tool(["mcp__x__thread_archive"]) == "mcp__x__thread_archive"
+    assert c.archive_tool(["mcp__x__archive_threads"]) == "mcp__x__archive_threads"
 
 
 def test_cleanup_cli_round_trip(repo, env, capsys):

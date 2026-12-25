@@ -89,6 +89,7 @@ THREAD_DONE = (
     "Done check: the conductor asks you if all of your work is done. "
     "If it is done, first stop and archive each thread, session, subagent, background task and "
     "engine run that you started. Then answer with this first line: `DONE: yes`. "
+    "Your thread code can come before it on that line (`C1 DONE: yes`). "
     "`DONE: yes` means: each PR of this thread is merged or closed, your worktree has no "
     "uncommitted or unpushed work, and nothing that you started still runs. "
     "If something is open, answer `DONE: no` and list each open PR, task and child. "
@@ -744,6 +745,12 @@ def update_child(state: Json, ref: str, /, **fields: Any) -> Json:
             fields[name] = [str(i) for i in items] if isinstance(items, list) else [str(items)]
     if "depends_on" in fields:
         fields["depends_on"] = _dependencies(state, child, fields["depends_on"])
+    if any(
+        name in fields and child.get(name) not in (None, "", fields[name])
+        for name in ("session_id", "pr")
+    ):
+        # Another thread or another PR: the answer and the check belong to the old one.
+        forget_done_check(child)
     child.update(fields)
     child["changed"] = int(time.time())
     return child
@@ -1200,8 +1207,18 @@ def unresolved_threads(graphql: Json | list[Json]) -> list[Json]:
     return rows
 
 
-def verify_child(state: Json, ref: str, pr: Json, checks: list[Json], threads: list[Json]) -> Json:
-    """Fold live PR facts into the ledger row; returns the verified view and nudges."""
+def verify_child(
+    state: Json,
+    ref: str,
+    pr: Json,
+    checks: list[Json],
+    threads: list[Json],
+    at: int | None = None,
+) -> Json:
+    """Fold live PR facts into the ledger row; returns the verified view and nudges.
+
+    `at`: when the fetch of these facts started. The default is now.
+    """
     child = find_child(state, ref)
     if child is None:
         raise ConductorError(f"{ref} has no thread in this conductor")
@@ -1279,7 +1296,8 @@ def verify_child(state: Json, ref: str, pr: Json, checks: list[Json], threads: l
         head=str(pr.get("headRefOid", "") or child.get("head", "")),
     )
     # `archive` needs a check that is newer than the thread's `DONE: yes`.
-    child["verified_at"] = int(time.time())
+    # The time is the start of the fetch: facts from before the answer do not count.
+    child["verified_at"] = int(time.time()) if at is None else at
     if state["setup"]["merge_policy"] == "never" and pr_state == "MERGED":
         nudges.append(
             "WARNING: the PR is merged although the merge policy is never. Tell the user."
@@ -1416,7 +1434,11 @@ def detect_mode(tools: list[str]) -> Json:
     return {"mode": "fallback", "notice": FALLBACK_NOTICE}
 
 
-ARCHIVE_TOOL_RE = re.compile(r"(session|thread)\w*archive|archive\w*(session|thread)")
+# The name must end with the action: `archive_session`, `thread_archive`. A name
+# such as `list_archived_sessions` or `unarchive_thread` reads or restores.
+ARCHIVE_TOOL_RE = re.compile(
+    r"(?:^|[^a-z])archive_(?:session|thread)s?$|(?:^|[^a-z])(?:session|thread)_archive$"
+)
 
 
 def archive_tool(tools: list[str]) -> str:
@@ -1429,10 +1451,7 @@ def archive_tool(tools: list[str]) -> str:
     for name in names:
         if any(name == prefix + T3_ORGANIZE for prefix in T3_TOOL_PREFIXES):
             return name
-    return next(
-        (n for n in names if ARCHIVE_TOOL_RE.search(n.lower()) and "unarchive" not in n.lower()),
-        "",
-    )
+    return next((n for n in names if ARCHIVE_TOOL_RE.search(n.lower())), "")
 
 
 def reuse_warnings(state: Json) -> list[Json]:
@@ -1682,6 +1701,8 @@ ARCHIVE_GRACE = 600
 # `ARCHIVE_MAX_ASKS` times in all. Each question can start a new task of the thread.
 ARCHIVE_REASK = 3600
 ARCHIVE_MAX_ASKS = 2
+# The limit for all questions to one thread, with or without an answer.
+ARCHIVE_ASK_LIMIT = 5
 # The `seen` call for an answer can come this long after `done-answer`.
 ANSWER_SLACK = 60
 ARCHIVE_LABEL = "ARCHIVED"
@@ -1691,7 +1712,8 @@ def stale_action(child: Json, now: int | None = None) -> str:
     """What the cleanup does next with one row.
 
     `ask`: the work looks finished, ask the thread. `waiting`: asked, no answer
-    yet. `silent`: asked `ARCHIVE_MAX_ASKS` times with no answer, a human looks.
+    yet. `silent`: asked `ARCHIVE_MAX_ASKS` times with no answer, or
+    `ARCHIVE_ASK_LIMIT` times in all, so a human looks.
     `open`: the thread said no. `archive`: the thread said yes, so verify and
     archive. `archived`: done. "" for a row with no thread or with work.
     """
@@ -1701,19 +1723,28 @@ def stale_action(child: Json, now: int | None = None) -> str:
         return ""
     now = int(time.time()) if now is None else now
     answer = child.get("done_answer") or {}
-    if answer.get("answer") == "yes":
-        return "archive"
-    if answer.get("answer") == "no":
-        # Ask again only after a new report. The `seen` call for the answer itself
-        # can come a moment after `done-answer`: that is not a new report.
-        seen = int(child.get("last_seen") or 0)
-        return "ask" if seen > int(answer.get("at") or 0) + ANSWER_SLACK else "open"
+    asks = int(child.get("done_asks") or 0)
+    if answer:
+        if not reported_after_answer(child):
+            return "archive" if answer.get("answer") == "yes" else "open"
+        # A new report makes the answer old, also a `DONE: yes`: ask again.
+        return "ask" if asks < ARCHIVE_ASK_LIMIT else "silent"
     asked = int(child.get("done_asked") or 0)
     if asked:
         if now - asked < ARCHIVE_REASK:
             return "waiting"
-        return "ask" if int(child.get("done_asks") or 0) < ARCHIVE_MAX_ASKS else "silent"
+        return "ask" if asks < ARCHIVE_MAX_ASKS else "silent"
     return "ask" if child.get("state") in END_STATES else ""
+
+
+def reported_after_answer(child: Json) -> bool:
+    """True when the thread reported again after its answer to the done check.
+
+    The `seen` call for the answer itself can come a moment after `done-answer`:
+    that is not a new report.
+    """
+    answer = child.get("done_answer") or {}
+    return int(child.get("last_seen") or 0) > int(answer.get("at") or 0) + ANSWER_SLACK
 
 
 def archive_label(child: Json) -> str:
@@ -1814,6 +1845,8 @@ def record_done(state: Json, ref: str, answer: str, note: str = "", now: int | N
     now = int(time.time()) if now is None else now
     child["done_answer"] = {"answer": answer, "at": now, "note": note.strip()[:300]}
     child.setdefault("done_asked", now)
+    # A check from before the answer proves nothing about it: `archive` needs a new one.
+    child.pop("verified_at", None)
     # The answer is a report of the thread: it also resets the stall timer.
     child["last_seen"] = max(int(child.get("last_seen") or 0), now)
     return child
@@ -1843,6 +1876,11 @@ def archive_child(
             f"{name}: the thread did not answer `DONE: yes`. Ask it, then record the answer"
             " with `done-answer`"
         )
+    if reported_after_answer(child):
+        raise ConductorError(
+            f"{name}: the thread reported again after its `DONE: yes`. Ask it again"
+            " (`stale --mark`), then record the new answer"
+        )
     has_pr = child.get("pr") is not None
     row_state = child.get("state")
     if (child["kind"] == "ticket" or has_pr) and row_state not in END_STATES:
@@ -1870,19 +1908,30 @@ def archive_child(
     if check:
         return {"ref": child["ref"], "code": child["code"], "ok": True}
     now = int(time.time()) if now is None else now
+    child["archived"] = {"at": now, "host": bool(host), "note": note.strip()[:300]}
     if row_state not in END_STATES:
         # A topic thread with no PR: the row ends here, so it takes no slot and does not stall.
+        # `unarchive` puts the state back.
+        child["archived"]["prior_state"] = row_state
         child["state"] = "closed"
-    child["archived"] = {"at": now, "host": bool(host), "note": note.strip()[:300]}
     return {"ref": child["ref"], "code": child["code"], "label": archive_label(child)}
 
 
 def unarchive_child(state: Json, ref: str) -> Json:
     """The user restored a thread: forget the archive mark and the done check."""
     child = _thread_row(state, ref)
-    for key in ("archived", "done_answer", "done_asked", "done_asks", "done_flag"):
-        child.pop(key, None)
+    prior = (child.get("archived") or {}).get("prior_state")
+    if prior in CHILD_STATES:
+        child["state"] = prior
+    forget_done_check(child)
+    child.pop("archived", None)
     return child
+
+
+def forget_done_check(child: Json) -> None:
+    """Drop the question, the answer and the check of the done check."""
+    for key in ("done_answer", "done_asked", "done_asks", "done_flag", "verified_at"):
+        child.pop(key, None)
 
 
 # -- tracker: background watcher of threads and PRs -------------------------
@@ -2001,8 +2050,16 @@ def stall_events(state: Json, now: int) -> list[Json]:
     return events
 
 
-def apply_facts(state: Json, facts: Mapping[str, Json], now: int | None = None) -> list[Json]:
-    """Fold one pass of fetched PR facts into the ledger; return the change events."""
+def apply_facts(
+    state: Json,
+    facts: Mapping[str, Json],
+    now: int | None = None,
+    fetched_at: int | None = None,
+) -> list[Json]:
+    """Fold one pass of fetched PR facts into the ledger; return the change events.
+
+    `fetched_at`: when the fetch of `facts` started.
+    """
     now = int(time.time()) if now is None else now
     events: list[Json] = []
     for ref, fact in facts.items():
@@ -2012,7 +2069,7 @@ def apply_facts(state: Json, facts: Mapping[str, Json], now: int | None = None) 
         before = _snapshot(child)
         threads = unresolved_threads(fact.get("threads") or {})
         try:
-            verify_child(state, ref, fact["pr"], fact.get("checks") or [], threads)
+            verify_child(state, ref, fact["pr"], fact.get("checks") or [], threads, fetched_at)
         except ConductorError as error:
             if child.get("mismatch") == str(error):
                 continue  # reported on an earlier pass
@@ -2192,6 +2249,7 @@ def watch(
             with locked(conductor_id, cwd, env):
                 rows = tracked(load(conductor_id, cwd, env))
             facts: dict[str, Json] = {}
+            fetch_start = int(clock())
             errors: list[str] = []
             for row in rows:
                 try:
@@ -2200,7 +2258,7 @@ def watch(
                     errors.append(f"{row['ref']}: {error}")
             with locked(conductor_id, cwd, env):
                 state = load(conductor_id, cwd, env)
-                events = apply_facts(state, facts, int(clock()))
+                events = apply_facts(state, facts, int(clock()), fetch_start)
                 save(state, env)
             for event in events:
                 print(_event_line(event), file=out, flush=True)

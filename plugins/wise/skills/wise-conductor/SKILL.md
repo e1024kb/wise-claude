@@ -730,9 +730,9 @@ must look at it.
 |---|---|---|
 | `ask` | The work looks finished. | Step 8a. |
 | `waiting` | You asked, and no answer came yet. | Nothing. After 1 hour the row returns to `ask` one time. |
-| `silent` | Two questions got no answer. | Ask no more. `H status` lists the row: the user decides. |
+| `silent` | Two questions got no answer, or the thread got five questions in all. | Ask no more. `H status` lists the row: the user decides. |
 | `open` | The thread answered `DONE: no`. | Nothing. A new report of the thread returns the row to `ask`. |
-| `archive` | The thread answered `DONE: yes`. | Steps 8d to 8f. |
+| `archive` | The thread answered `DONE: yes`. | Steps 8d to 8f. A new report of the thread returns the row to `ask`. |
 | `archived` | Done. | Nothing. |
 
 8a. Ask. For each row in `ask`, look at the thread first (T3 Code:
@@ -757,28 +757,34 @@ and child.
 
 The host route starts a turn of a thread that ended. `--mark` records
 the question for the rows that you name. Each question can start a new
-task of the thread, so the helper permits two questions for each row and
-no more.
+task of the thread, so the helper has two limits for each row: two
+questions with no answer, and five questions in all.
 
 8b. Record the answer:
 `H done-answer --id <id> --ref <code> --answer yes|no --note "<one line>"`.
-It also resets the stall timer of the row, as `H seen` does. An answer
-with another first line is not an answer: record nothing, and the row
-stays in `waiting`.
+It also resets the stall timer of the row, as `H seen` does. The thread
+code can come before the answer on the first line (`C3 DONE: yes`). An
+answer with another first line is not an answer: record nothing, and the
+row stays in `waiting`. The helper drops the answer when the row gets
+another thread or another PR (`update-thread`).
 
 8c. `DONE: no`: the thread stays. Act on its open items as on any thread
 report.
 
 8d. `DONE: yes`: check the answer.
 
-1. A row with a PR: run step 5 again, after the answer. `done: true` is
-   necessary.
+1. A row with a PR: run step 5 again, after the answer. A check from
+   before the answer does not count. A merged PR: `done: true` is
+   necessary. A closed PR that is not merged: `state: closed` is
+   sufficient, because its CI and its review threads have no effect.
 2. Each PR in the row's `pins` (an epic thread): `gh pr view` and
    `gh pr checks`. Each must be merged or closed.
-3. A row with a `worktree` that exists: `git -C <worktree> status --porcelain`
-   must print nothing, and `git -C <worktree> rev-parse HEAD` must be the
-   `headRefOid` of the PR (the row's `head`). Another commit is work that
-   the thread did not push.
+3. A row with a `worktree` that exists, with or without a PR:
+   `git -C <worktree> status --porcelain` must print nothing. A row with
+   a PR: `git -C <worktree> rev-parse HEAD` must also be the `headRefOid`
+   of the PR (the row's `head`). Another commit is work that the thread
+   did not push. A row with no PR:
+   `git -C <worktree> branch -r --contains HEAD` must print a branch.
 4. A topic row with no PR: check each PR, file and fact that the final
    report of the thread names.
 5. The conductor cannot see the threads and tasks that the thread
@@ -788,7 +794,8 @@ If a check does not agree, do not archive. Send the difference to the
 thread (step 4a) and run `H done-answer --answer no --note "<difference>"`.
 
 8e. Archive. Run `H archive --id <id> --ref <code> --check` (add
-`--pins-checked` after check 2). A refusal names what is missing: fix
+`--pins-checked` after check 2). It also refuses a `DONE: yes` that is
+older than the last report of the thread: ask again. A refusal names what is missing: fix
 that, and do not work around it (a direct file edit, `update-thread`).
 Then archive the thread in the client, but only after its turn ended
 (T3 Code: its final reply arrived; desktop:
@@ -821,6 +828,7 @@ hand. `H status` and `H handover` keep the full list under
 8g. Restore. When the user wants a thread back ("restore C3"), bring it
 back in the client (T3 Code: `t3_thread_organize` with
 `action: "unarchive"`), then run `H unarchive --id <id> --ref <code>`.
+A topic row gets the state back that it had before the archive.
 
 An archive deletes nothing. Never delete a thread, a worktree or a branch
 in this step.
