@@ -1507,3 +1507,199 @@ def test_context_from_copies_a_sibling_row_as_data(repo, env):
         c.build_ticket_brief(state, row, ticket("PROJ-2"), context_from=["PROJ-9"])
     with pytest.raises(c.ConductorError, match="is this thread"):
         c.build_ticket_brief(state, row, ticket("PROJ-2"), context_from=["PROJ-2"])
+
+
+# -- cleanup: archive the threads whose work is done --------------------------
+
+
+def merged_row(state, ref="PROJ-1", **over):
+    c.add_child(state, "ticket", ref, base="main", session_id=f"local_{ref}", **over)
+    c.verify_child(state, ref, open_pr(state="MERGED"), checks("pass"), [])
+    return c.find_child(state, ref)
+
+
+def test_the_tracker_asks_a_finished_thread_once(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    seen = row["last_seen"]
+    assert c.stale_action(row) == "ask"
+    assert c.done_events(state, seen + c.ARCHIVE_GRACE - 1) == []
+    events = c.done_events(state, seen + c.ARCHIVE_GRACE)
+    assert [e["kind"] for e in events] == ["done-check"]
+    assert events[0]["code"] == "C1" and events[0]["session_id"] == "local_PROJ-1"
+    assert c.done_events(state, seen + 10 * c.ARCHIVE_GRACE) == []
+    assert c.stale_action(row) == "waiting"
+
+
+def test_a_row_with_work_or_with_no_thread_is_not_a_cleanup_candidate(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a")
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="queued")
+    c.add_child(state, "topic", "docs", session_id="local_b")
+    assert c.done_events(state, 10**10) == []
+    assert c.stale_rows(state) == {
+        "ask": [],
+        "waiting": [],
+        "open": [],
+        "archive": [],
+        "archived": [],
+    }
+
+
+def test_a_no_answer_is_asked_again_only_after_a_new_report(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    c.record_done(state, "PROJ-1", "no", "PR 9 is open", now=row["last_seen"] + 5)
+    assert c.stale_action(row) == "open"
+    assert c.done_events(state, 10**10) == []
+    c.mark_seen(state, "PROJ-1", now=row["last_seen"] + 50)
+    assert c.stale_action(row) == "ask"
+    assert len(c.done_events(state, 10**10)) == 1
+    assert "done_answer" not in row
+
+
+def test_archive_needs_the_yes_of_the_thread(repo, env):
+    state = make(repo, env)
+    merged_row(state)
+    with pytest.raises(c.ConductorError, match="did not answer `DONE: yes`"):
+        c.archive_child(state, "PROJ-1")
+    c.record_done(state, "PROJ-1", "no")
+    with pytest.raises(c.ConductorError, match="did not answer `DONE: yes`"):
+        c.archive_child(state, "C1")
+    with pytest.raises(c.ConductorError, match="not one of"):
+        c.record_done(state, "PROJ-1", "maybe")
+
+
+def test_archive_needs_a_check_that_is_newer_than_the_answer(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    c.record_done(state, "PROJ-1", "yes", now=row["verified_at"] + 10)
+    with pytest.raises(c.ConductorError, match="verify PR 5 again"):
+        c.archive_child(state, "PROJ-1")
+    row["verified_at"] += 20
+    assert c.archive_child(state, "PROJ-1", check=True) == {
+        "ref": "PROJ-1",
+        "code": "C1",
+        "ok": True,
+    }
+    assert "archived" not in row
+    result = c.archive_child(state, "PROJ-1", host=True, now=123)
+    assert result["label"].startswith("ARCHIVED C1 PROJ-1: ")
+    assert "PR 5 merged" in result["label"] and "archived in the client" in result["label"]
+    assert row["archived"] == {"at": 123, "host": True, "note": ""}
+    assert row["state"] == "merged" and c.stale_action(row) == "archived"
+    with pytest.raises(c.ConductorError, match="archived already"):
+        c.archive_child(state, "PROJ-1")
+
+
+def test_archive_refuses_a_yes_that_the_facts_contradict(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main", session_id="local_a")
+    c.record_done(state, "PROJ-1", "yes", now=1)
+    with pytest.raises(c.ConductorError, match="Only a merged or closed row"):
+        c.archive_child(state, "PROJ-1")
+    c.verify_child(state, "PROJ-1", open_pr(state="MERGED"), checks("pass", "fail"), [])
+    with pytest.raises(c.ConductorError, match="merged but its CI is red"):
+        c.archive_child(state, "PROJ-1")
+    c.verify_child(state, "PROJ-1", open_pr(state="MERGED"), checks("pass"), [{"thread_id": "T1"}])
+    with pytest.raises(c.ConductorError, match="1 unresolved review thread"):
+        c.archive_child(state, "PROJ-1")
+    c.verify_child(state, "PROJ-1", open_pr(state="MERGED"), checks("pass"), [])
+    c.update_child(state, "PROJ-1", pins=["PR 6", "PR 7"])
+    with pytest.raises(c.ConductorError, match="--pins-checked"):
+        c.archive_child(state, "PROJ-1")
+    assert c.archive_child(state, "PROJ-1", pins_checked=True)["code"] == "C1"
+
+
+def test_a_topic_row_ends_when_it_is_archived(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "topic", "docs", session_id="local_b", state="running")
+    row = c.find_child(state, "docs")
+    c.record_done(state, "docs", "yes")
+    assert c.stale_action(row) == "archive"
+    label = c.archive_child(state, "docs", note="2 child agents closed")["label"]
+    assert row["state"] == "closed"
+    assert "ledger mark only" in label and label.endswith("2 child agents closed")
+    assert c.stall_events(state, 10**10) == []
+
+
+def test_archive_keeps_the_dependency_order_and_the_session(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    c.add_child(state, "ticket", "PROJ-2", base="main", state="queued", depends_on=["C1"])
+    c.record_done(state, "PROJ-1", "yes", now=row["verified_at"])
+    c.archive_child(state, "PROJ-1")
+    assert [r["ref"] for r in c.next_children(state)["start"]] == ["PROJ-2"]
+    assert row["session_id"] == "local_PROJ-1"
+    with pytest.raises(c.ConductorError):
+        c.update_child(state, "PROJ-2", session_id="local_PROJ-1")
+
+
+def test_status_and_stale_show_the_cleanup(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    table = c.status_table(state)
+    assert "Thread cleanup: ask if done: C1" in table and "Archived threads" not in table
+    marked = c.stale_rows(state, now=77, mark=True)
+    assert [r["code"] for r in marked["ask"]] == ["C1"] and row["done_asked"] == 77
+    assert "no answer yet: C1" in c.status_table(state)
+    c.record_done(state, "PROJ-1", "yes", now=row["verified_at"])
+    assert "verify, then archive: C1" in c.status_table(state)
+    c.archive_child(state, "PROJ-1", host=True)
+    table = c.status_table(state)
+    assert "Archived threads:\nARCHIVED C1 PROJ-1: " in table and "Thread cleanup" not in table
+    assert "ARCHIVED C1 PROJ-1" in c.handover(state, env)
+    c.unarchive_child(state, "PROJ-1")
+    assert c.stale_action(row) == "ask" and "Archived threads" not in c.status_table(state)
+
+
+def test_update_thread_cannot_set_the_archive_fields(repo, env):
+    state = make(repo, env)
+    merged_row(state)
+    for field in ("archived", "done_answer", "done_asked", "verified_at"):
+        with pytest.raises(c.ConductorError, match="unknown ledger fields"):
+            c.update_child(state, "PROJ-1", **{field: 1})
+
+
+def test_the_brief_and_the_invariants_carry_the_done_check(repo, env):
+    state = make(repo, env)
+    c.add_child(state, "ticket", "PROJ-1", base="main")
+    c.add_child(state, "topic", "docs")
+    assert "`DONE: yes`" in c.build_ticket_brief(
+        state, c.find_child(state, "PROJ-1"), ticket(), [], "s"
+    )
+    assert "`DONE: yes`" in c.build_topic_brief(state, c.find_child(state, "docs"), "Write it", "s")
+    assert any(line.startswith("I9 Archive finished threads") for line in c.invariants(state))
+
+
+def test_the_archive_tool_of_the_client_is_detected():
+    t3 = ["mcp__t3-code__delegate_task", "mcp__t3-code__t3_thread_organize", "Bash"]
+    assert c.archive_tool(t3) == "mcp__t3-code__t3_thread_organize"
+    assert c.archive_tool(["t3-code.t3_thread_organize"]) == "t3-code.t3_thread_organize"
+    assert c.archive_tool(["mcp__x__archive_session"]) == "mcp__x__archive_session"
+    assert c.archive_tool(["mcp__ccd_session_mgmt__get_session", "Bash", "archive"]) == ""
+
+
+def test_cleanup_cli_round_trip(repo, env, capsys):
+    state = make(repo, env)
+    merged_row(state)
+    c.save(state, env)
+    base = ["--id", "local_conductor", "--cwd", str(repo)]
+    assert c.cli(["stale", "--mark", *base], env) == 0
+    assert json.loads(capsys.readouterr().out)["ask"][0]["code"] == "C1"
+    assert c.cli(["archive", "--ref", "C1", *base], env) == 2
+    assert "did not answer" in capsys.readouterr().err
+    assert c.cli(["done-answer", "--ref", "C1", "--answer", "yes", *base], env) == 0
+    capsys.readouterr()
+    pr, ck, th = repo / "pr.json", repo / "ck.json", repo / "th.json"
+    pr.write_text(json.dumps(open_pr(state="MERGED")))
+    ck.write_text(json.dumps(checks("pass")))
+    th.write_text("{}")
+    verify = ["verify", "--ref", "C1", "--pr-json", str(pr), "--checks-json", str(ck)]
+    assert c.cli([*verify, "--review-threads-json", str(th), *base], env) == 0
+    capsys.readouterr()
+    assert c.cli(["archive", "--ref", "C1", "--host-archived", *base], env) == 0
+    assert json.loads(capsys.readouterr().out)["label"].startswith("ARCHIVED C1 PROJ-1")
+    assert c.cli(["mode", "--tools", "mcp__t3-code__t3_thread_organize"], env) == 0
+    assert json.loads(capsys.readouterr().out)["archive_tool"].endswith("t3_thread_organize")
+    assert c.cli(["unarchive", "--ref", "C1", *base], env) == 0

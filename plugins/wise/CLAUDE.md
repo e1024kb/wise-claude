@@ -179,7 +179,11 @@ Current actions (all standalone):
   starts each thread by itself: it never asks the user to confirm a start
   or to start a thread by hand. The `max_parallel` answer of the setup
   is the only limit on parallel threads (`conductor next` puts the rows
-  over it in `limited`). The invariants
+  over it in `limited`). The conductor archives a finished thread by
+  itself: the tracker prints `done-check` for a merged or closed row, the
+  thread answers `DONE: yes` or `DONE: no`, and `conductor archive`
+  refuses until that answer and the PR facts agree. Each archive is
+  reported with one `ARCHIVED` line. The invariants
   (`conductor.invariants`) are stored in the state, printed by
   `show` / `status` / `watch-health` / `handover`, and win over a handover
   brief or a stored rule. `brief --mode direct` is the path when
