@@ -16,7 +16,7 @@ description: >-
   `/wise-workflow-resume`; for a status report with no further work
   use `/wise-report`; for a forked session use `/wise-fork`.
 argument-hint: "[<what to do first>]"
-allowed-tools: Read, Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git rev-parse:*), Bash(git diff:*), Bash(git stash list:*), Bash(gh pr view:*), Bash(gh pr checks:*), Bash(gh pr list:*)
+allowed-tools: Read, Bash(git rev-parse --is-inside-work-tree), Bash(git status --porcelain), Bash(git branch --show-current), Bash(git log -5 --oneline), Bash(gh pr view:*), Bash(gh pr checks:*)
 ---
 
 # /wise-continue - continue after an interruption
@@ -60,9 +60,20 @@ all of the work still belongs to this session.
 
 Read `$ARGUMENTS`. All of it is free-form text: what the user wants
 first, or a change to the plan ("skip the docs", "start with the
-failing test"). There are no flags and no validation. When the text
-is empty, continue in the order that the work had before the
-interruption.
+failing test"). There are no flags. When the text is empty, continue
+in the order that the work had before the interruption.
+
+Before any other work, reject a text that is only a placeholder: an
+angle-bracket form (`<what to do first>`), a shell variable (`$X`,
+`${X}`), a curly-bracket form (`{text}`), or the literal `TODO`,
+`FIXME`, `...` or `?`. Print this and stop:
+
+```
+"<the text>" is a placeholder, not an instruction.
+Usage: /wise-continue [<what to do first>]
+```
+
+Do not ask for a new value. All other text is valid.
 
 The text can change the order and the scope of the work. It is not
 an approval for an action that needs one (see step 4).
@@ -94,8 +105,9 @@ What you remember about the last step is not evidence. A step with
 no result can be finished, half-finished or not started. Check the
 state that the tasks in flight depend on, and no more than that:
 
-- **Working tree** (inside a git repository only; skip silently
-  outside one):
+- **Working tree**. Detect a repository with
+  `git rev-parse --is-inside-work-tree`. On a failure or `false`,
+  skip this check silently. Inside a working tree, run exactly:
 
   ```bash
   git status --porcelain && git branch --show-current && git log -5 --oneline
@@ -196,7 +208,11 @@ that the user answered in the meantime.
 ## Guardrails
 
 - The skill itself changes nothing. Its own tool use is the
-  read-only checks of step 2. The continued work runs after it,
+  read-only checks of step 2. Its `allowed-tools` list holds the
+  exact git commands of that step, with no free arguments, because
+  `git branch`, `git log` and `git diff` can also delete or write.
+  A check that needs one more command gets the normal permission
+  prompt of the session. The continued work runs after it,
   under the normal permissions and rules of the session, as if the
   user had typed the request again.
 - Do not repeat a step with an outward effect before you check its
