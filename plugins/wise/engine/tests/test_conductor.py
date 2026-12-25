@@ -1611,6 +1611,15 @@ def test_archive_needs_a_check_that_is_newer_than_the_answer(repo, env):
     )
     with pytest.raises(c.ConductorError, match="verify PR 5 again"):
         c.archive_child(state, "PROJ-1")
+    # A fetch that started at the instant of the answer can be older: it does not count.
+    fact = {"PROJ-1": {"pr": open_pr(state="MERGED"), "checks": checks("pass")}}
+    c.apply_facts(state, fact, now=int(answered) + 5, fetched_at=answered)
+    with pytest.raises(c.ConductorError, match="verify PR 5 again"):
+        c.archive_child(state, "PROJ-1")
+    # A fetch that started after the answer counts, also in the same second.
+    c.apply_facts(state, fact, now=int(answered) + 5, fetched_at=answered + 0.001)
+    assert c.archive_child(state, "PROJ-1", check=True)["ok"]
+    row.pop("verified_at")
     verify_again(state)
     assert c.archive_child(state, "PROJ-1", check=True) == {
         "ref": "PROJ-1",

@@ -1213,7 +1213,7 @@ def verify_child(
     pr: Json,
     checks: list[Json],
     threads: list[Json],
-    at: int | None = None,
+    at: float | None = None,
 ) -> Json:
     """Fold live PR facts into the ledger row; returns the verified view and nudges.
 
@@ -1297,7 +1297,8 @@ def verify_child(
     )
     # `archive` needs a check that is newer than the thread's `DONE: yes`.
     # The time is the start of the fetch: facts from before the answer do not count.
-    child["verified_at"] = int(time.time()) if at is None else at
+    # Not a whole second: the order of a check and an answer in one second must stay known.
+    child["verified_at"] = time.time() if at is None else at
     if state["setup"]["merge_policy"] == "never" and pr_state == "MERGED":
         nudges.append(
             "WARNING: the PR is merged although the merge policy is never. Tell the user."
@@ -1744,7 +1745,7 @@ def reported_after_answer(child: Json) -> bool:
     that is not a new report.
     """
     answer = child.get("done_answer") or {}
-    return int(child.get("last_seen") or 0) > int(answer.get("at") or 0) + ANSWER_SLACK
+    return int(child.get("last_seen") or 0) > float(answer.get("at") or 0) + ANSWER_SLACK
 
 
 def archive_label(child: Json) -> str:
@@ -1833,7 +1834,9 @@ def _thread_row(state: Json, ref: str) -> Json:
     return child
 
 
-def record_done(state: Json, ref: str, answer: str, note: str = "", now: int | None = None) -> Json:
+def record_done(
+    state: Json, ref: str, answer: str, note: str = "", now: float | None = None
+) -> Json:
     """Record the first line of the thread's answer to the done check."""
     child = _thread_row(state, ref)
     if answer not in DONE_ANSWERS:
@@ -1842,8 +1845,9 @@ def record_done(state: Json, ref: str, answer: str, note: str = "", now: int | N
         raise ConductorError(f"{child['ref']} has no thread: nothing answered")
     if child.get("archived"):
         raise ConductorError(f"{child['ref']} is archived already")
-    now = int(time.time()) if now is None else now
-    child["done_answer"] = {"answer": answer, "at": now, "note": note.strip()[:300]}
+    at = time.time() if now is None else now
+    now = int(at)
+    child["done_answer"] = {"answer": answer, "at": at, "note": note.strip()[:300]}
     child.setdefault("done_asked", now)
     # A check from before the answer proves nothing about it: `archive` needs a new one.
     child.pop("verified_at", None)
@@ -1888,7 +1892,8 @@ def archive_child(
             f"{name}: the row is {row_state}. Only a merged or closed row can be archived"
         )
     if has_pr:
-        if int(child.get("verified_at") or 0) < int(answer.get("at") or 0):
+        # A check that started at the same instant as the answer can be older: refuse it.
+        if float(child.get("verified_at") or 0) <= float(answer.get("at") or 0):
             raise ConductorError(
                 f"{name}: verify PR {child['pr']} again after the answer of the thread (`verify`)"
             )
@@ -2054,7 +2059,7 @@ def apply_facts(
     state: Json,
     facts: Mapping[str, Json],
     now: int | None = None,
-    fetched_at: int | None = None,
+    fetched_at: float | None = None,
 ) -> list[Json]:
     """Fold one pass of fetched PR facts into the ledger; return the change events.
 
@@ -2249,7 +2254,7 @@ def watch(
             with locked(conductor_id, cwd, env):
                 rows = tracked(load(conductor_id, cwd, env))
             facts: dict[str, Json] = {}
-            fetch_start = int(clock())
+            fetch_start = clock()
             errors: list[str] = []
             for row in rows:
                 try:
