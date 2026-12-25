@@ -211,7 +211,7 @@ scratchpad, never in the project.
 | `verify --ref R --pr-json F --checks-json F --review-threads-json F` | Fold live PR facts into the ledger; returns nudges. |
 | `fanout --review-threads-json F` | One review-round message per owning thread. |
 | `next` | The `queued` rows to start and the `held` rows to resume: every dependency is merged. Also the rows still `waiting` and the rows `blocked` by a failed or closed dependency. |
-| `stale [--mark]` | The rows of the cleanup (step 8), by next action: `ask`, `waiting`, `open`, `archive`, `archived`. `--mark` records the `ask` rows as asked. |
+| `stale [--mark [--ref R]...]` | The rows of the cleanup (step 8), by next action: `ask`, `waiting`, `silent`, `open`, `archive`, `archived`. `--mark` records that you send the question now, to the `ask` rows that `--ref` names (all of them with no `--ref`). |
 | `done-answer --ref R --answer yes\|no [--note T]` | Record the first line of a thread's answer to the done check. |
 | `archive --ref R [--check] [--host-archived] [--pins-checked] [--note T]` | Mark a row as archived and print its `ARCHIVED` line. Exit 2 until the thread answered yes and the PR facts agree. `--check` writes nothing. |
 | `unarchive --ref R` | Forget the archive mark and the done check of a row that the user restored. |
@@ -608,8 +608,8 @@ With `messaging: true` and a row that has a `comm_name`:
 1. Read the thread's presence with `wise_comm_peers`.
 2. `expected` (the thread did not join yet): send the whole text through
    the host route, not through the hub.
-3. A pause, a resume or a review round asks the thread to change
-   something. With `commands: true`, send it as a command:
+3. A pause, a resume, a review round or a done check (step 8) asks the
+   thread to change something. With `commands: true`, send it as a command:
    `wise_comm_request(to="session/<comm_name>", type="command", wait_s=0, body=...)`.
    `wait_s=0` returns the receipt at once. Do step 5 with that receipt,
    then wait for the reply: `wise_comm_request(message_id=<the id>)`.
@@ -718,12 +718,33 @@ a session of the user, this conductor session.
 
 The tracker is the watch process. It prints `EVENT done-check` for a row
 whose PR is merged or closed, 10 minutes after the last report of its
-thread. `H stale` gives the same rows on demand, also after a compaction
-or a tracker restart. A row in `ready` (the `never` policy), `failed` or a
+thread. The event only tells you: it records nothing. `H stale` gives the
+same rows on demand, so a lost event (a compaction, a tracker restart)
+loses no row. A row in `ready` (the `never` policy), `failed` or a
 working state is not a candidate: its thread still has work, or a human
 must look at it.
 
-8a. Ask the thread one time. Send it (step 4a):
+`H stale --id <id>` sorts the rows by the next action:
+
+| Group | Meaning | What you do |
+|---|---|---|
+| `ask` | The work looks finished. | Step 8a. |
+| `waiting` | You asked, and no answer came yet. | Nothing. After 1 hour the row returns to `ask` one time. |
+| `silent` | Two questions got no answer. | Ask no more. `H status` lists the row: the user decides. |
+| `open` | The thread answered `DONE: no`. | Nothing. A new report of the thread returns the row to `ask`. |
+| `archive` | The thread answered `DONE: yes`. | Steps 8d to 8f. |
+| `archived` | Done. | Nothing. |
+
+8a. Ask. For each row in `ask`, look at the thread first (T3 Code:
+`mcp__t3-code__task_status` with the row's `task_id`; desktop:
+`mcp__ccd_session_mgmt__get_session`). A thread with a running turn still
+works: an epic row is `merged` after its first PR. Do not ask it: run
+`H seen --id <id> --ref <code>`, and the tracker tells you again after
+its next quiet time.
+
+For each row with a quiet thread, run
+`H stale --id <id> --mark --ref <code>` (one `--ref` for each row), then
+send each of these threads (step 4a, as a change request):
 
 ```
 <code> done check: is all of the work of <ref> done?
@@ -734,15 +755,16 @@ If no: answer with the first line `DONE: no` and list each open PR, task
 and child.
 ```
 
-The host route starts a turn of a thread that ended. For a row that
-comes from `H stale` and not from an event, run `H stale --id <id> --mark`
-first. Do not ask a row in `waiting` again: the tracker prints a new
-`done-check` after the thread reports something new.
+The host route starts a turn of a thread that ended. `--mark` records
+the question for the rows that you name. Each question can start a new
+task of the thread, so the helper permits two questions for each row and
+no more.
 
-8b. Record the answer: `H seen --ref <code>`, then
+8b. Record the answer:
 `H done-answer --id <id> --ref <code> --answer yes|no --note "<one line>"`.
-An answer with another first line is not an answer: record nothing, and
-the row stays in `no answer yet`.
+It also resets the stall timer of the row, as `H seen` does. An answer
+with another first line is not an answer: record nothing, and the row
+stays in `waiting`.
 
 8c. `DONE: no`: the thread stays. Act on its open items as on any thread
 report.
@@ -754,8 +776,9 @@ report.
 2. Each PR in the row's `pins` (an epic thread): `gh pr view` and
    `gh pr checks`. Each must be merged or closed.
 3. A row with a `worktree` that exists: `git -C <worktree> status --porcelain`
-   and `git -C <worktree> log --branches --not --remotes --oneline` must
-   print nothing.
+   must print nothing, and `git -C <worktree> rev-parse HEAD` must be the
+   `headRefOid` of the PR (the row's `head`). Another commit is work that
+   the thread did not push.
 4. A topic row with no PR: check each PR, file and fact that the final
    report of the thread names.
 5. The conductor cannot see the threads and tasks that the thread

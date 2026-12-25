@@ -1518,7 +1518,7 @@ def merged_row(state, ref="PROJ-1", **over):
     return c.find_child(state, ref)
 
 
-def test_the_tracker_asks_a_finished_thread_once(repo, env):
+def test_the_tracker_tells_about_a_finished_thread_once(repo, env):
     state = make(repo, env)
     row = merged_row(state)
     seen = row["last_seen"]
@@ -1528,7 +1528,27 @@ def test_the_tracker_asks_a_finished_thread_once(repo, env):
     assert [e["kind"] for e in events] == ["done-check"]
     assert events[0]["code"] == "C1" and events[0]["session_id"] == "local_PROJ-1"
     assert c.done_events(state, seen + 10 * c.ARCHIVE_GRACE) == []
-    assert c.stale_action(row) == "waiting"
+    # The event does not ask: a lost event leaves the row in `ask` for `stale`.
+    assert c.stale_action(row) == "ask" and "done_asked" not in row
+    # A busy thread reported: the tracker tells again after the next quiet time.
+    c.mark_seen(state, "PROJ-1", now=seen + 5000)
+    assert len(c.done_events(state, seen + 5000 + c.ARCHIVE_GRACE)) == 1
+
+
+def test_a_silent_thread_is_asked_two_times_then_a_human_looks(repo, env):
+    state = make(repo, env)
+    row = merged_row(state)
+    c.stale_rows(state, now=1000, mark=True)
+    assert c.stale_action(row, 1000 + c.ARCHIVE_REASK - 1) == "waiting"
+    assert c.done_events(state, 1000 + c.ARCHIVE_REASK - 1) == []
+    later = 1000 + c.ARCHIVE_REASK
+    assert c.stale_action(row, later) == "ask"
+    assert len(c.done_events(state, row["last_seen"] + 10**6)) == 1
+    c.stale_rows(state, now=later, mark=True)
+    assert row["done_asks"] == 2
+    assert c.stale_action(row, later + c.ARCHIVE_REASK) == "silent"
+    assert c.done_events(state, row["last_seen"] + 10**7) == []
+    assert "no answer, look at the thread: C1" in c.status_table(state, later + c.ARCHIVE_REASK)
 
 
 def test_a_row_with_work_or_with_no_thread_is_not_a_cleanup_candidate(repo, env):
@@ -1537,25 +1557,24 @@ def test_a_row_with_work_or_with_no_thread_is_not_a_cleanup_candidate(repo, env)
     c.add_child(state, "ticket", "PROJ-2", base="main", state="queued")
     c.add_child(state, "topic", "docs", session_id="local_b")
     assert c.done_events(state, 10**10) == []
-    assert c.stale_rows(state) == {
-        "ask": [],
-        "waiting": [],
-        "open": [],
-        "archive": [],
-        "archived": [],
-    }
+    assert c.stale_rows(state) == {key: [] for key in c.STALE_ACTIONS}
 
 
 def test_a_no_answer_is_asked_again_only_after_a_new_report(repo, env):
     state = make(repo, env)
     row = merged_row(state)
-    c.record_done(state, "PROJ-1", "no", "PR 9 is open", now=row["last_seen"] + 5)
+    at = row["last_seen"] + 5
+    c.record_done(state, "PROJ-1", "no", "PR 9 is open", now=at)
+    assert c.stale_action(row) == "open" and row["last_seen"] == at
+    # The `seen` call for the same reply comes a moment later: no new question.
+    c.mark_seen(state, "PROJ-1", now=at + 30)
     assert c.stale_action(row) == "open"
     assert c.done_events(state, 10**10) == []
-    c.mark_seen(state, "PROJ-1", now=row["last_seen"] + 50)
+    c.mark_seen(state, "PROJ-1", now=at + c.ANSWER_SLACK + 1)
     assert c.stale_action(row) == "ask"
     assert len(c.done_events(state, 10**10)) == 1
-    assert "done_answer" not in row
+    c.stale_rows(state, now=at + 5000, mark=True)
+    assert "done_answer" not in row and row["done_asks"] == 1
 
 
 def test_archive_needs_the_yes_of_the_thread(repo, env):
@@ -1640,9 +1659,17 @@ def test_status_and_stale_show_the_cleanup(repo, env):
     row = merged_row(state)
     table = c.status_table(state)
     assert "Thread cleanup: ask if done: C1" in table and "Archived threads" not in table
+    c.add_child(state, "ticket", "PROJ-9", base="main", session_id="local_9")
+    c.find_child(state, "PROJ-9")["state"] = "closed"
+    c.stale_rows(state, now=70, mark=True, refs=["C2"])
+    assert "done_asked" not in row and c.find_child(state, "PROJ-9")["done_asked"] == 70
+    with pytest.raises(c.ConductorError, match="has no thread"):
+        c.stale_rows(state, mark=True, refs=["C7"])
+    c.unarchive_child(state, "PROJ-9")
+    c.find_child(state, "PROJ-9")["session_id"] = ""
     marked = c.stale_rows(state, now=77, mark=True)
     assert [r["code"] for r in marked["ask"]] == ["C1"] and row["done_asked"] == 77
-    assert "no answer yet: C1" in c.status_table(state)
+    assert "no answer yet: C1" in c.status_table(state, 78)
     c.record_done(state, "PROJ-1", "yes", now=row["verified_at"])
     assert "verify, then archive: C1" in c.status_table(state)
     c.archive_child(state, "PROJ-1", host=True)
@@ -1656,7 +1683,7 @@ def test_status_and_stale_show_the_cleanup(repo, env):
 def test_update_thread_cannot_set_the_archive_fields(repo, env):
     state = make(repo, env)
     merged_row(state)
-    for field in ("archived", "done_answer", "done_asked", "verified_at"):
+    for field in ("archived", "done_answer", "done_asked", "done_asks", "verified_at"):
         with pytest.raises(c.ConductorError, match="unknown ledger fields"):
             c.update_child(state, "PROJ-1", **{field: 1})
 
@@ -1669,7 +1696,9 @@ def test_the_brief_and_the_invariants_carry_the_done_check(repo, env):
         state, c.find_child(state, "PROJ-1"), ticket(), [], "s"
     )
     assert "`DONE: yes`" in c.build_topic_brief(state, c.find_child(state, "docs"), "Write it", "s")
-    assert any(line.startswith("I9 Archive finished threads") for line in c.invariants(state))
+    lines = c.invariants(make(repo, env, max_parallel="2"))
+    assert [line[:2] for line in lines[-2:]] == ["I8", "I9"]
+    assert lines[-1].startswith("I9 Archive finished threads")
 
 
 def test_the_archive_tool_of_the_client_is_detected():
@@ -1678,6 +1707,7 @@ def test_the_archive_tool_of_the_client_is_detected():
     assert c.archive_tool(["t3-code.t3_thread_organize"]) == "t3-code.t3_thread_organize"
     assert c.archive_tool(["mcp__x__archive_session"]) == "mcp__x__archive_session"
     assert c.archive_tool(["mcp__ccd_session_mgmt__get_session", "Bash", "archive"]) == ""
+    assert c.archive_tool(["mcp__x__unarchive_session"]) == ""
 
 
 def test_cleanup_cli_round_trip(repo, env, capsys):

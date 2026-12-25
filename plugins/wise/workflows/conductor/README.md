@@ -382,7 +382,9 @@ the status report and the review-comment round stay the same.
   of `conductor mode`; with no such tool the row gets a ledger mark only)
   and tells the user with one `ARCHIVED` line. No question to the user,
   and only threads of this ledger (L15). `conductor stale` lists the
-  rows on demand, `conductor unarchive` restores a row.
+  rows on demand, `conductor unarchive` restores a row. A thread gets
+  the question two times at most. After that the row is `silent` and the
+  status report lists it for the user.
 - Verify before reporting: `conductor verify` folds `gh pr view`,
   `gh pr checks` and the GraphQL review threads into the row. CI is green
   only when nothing fails or is pending and every expected job ran. The

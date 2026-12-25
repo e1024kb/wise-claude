@@ -360,10 +360,6 @@ def invariants(state: Json) -> list[str]:
         " request to start each thread of this effort. Never ask the user to confirm a start,"
         " and never ask the user to start a thread or a session by hand. Start it yourself,"
         " then tell the user in one line.",
-        "I9 Archive finished threads: ask a thread whose work looks finished if all is done."
-        " Archive it only after it answers `DONE: yes` and `verify` agrees (`conductor archive`)."
-        " Do not ask the user first. Tell the user each archive with the `ARCHIVED` line."
-        " Archive only the threads of this ledger.",
         *(
             [
                 f"I8 Parallel limit: no more than {limit} threads work at the same time."
@@ -374,6 +370,10 @@ def invariants(state: Json) -> list[str]:
             if limit
             else []
         ),
+        "I9 Archive finished threads: ask a thread whose work looks finished if all is done."
+        " Archive it only after it answers `DONE: yes` and `verify` agrees (`conductor archive`)."
+        " Do not ask the user first. Tell the user each archive with the `ARCHIVED` line."
+        " Archive only the threads of this ledger.",
     ]
 
 
@@ -1429,7 +1429,10 @@ def archive_tool(tools: list[str]) -> str:
     for name in names:
         if any(name == prefix + T3_ORGANIZE for prefix in T3_TOOL_PREFIXES):
             return name
-    return next((n for n in names if ARCHIVE_TOOL_RE.search(n.lower())), "")
+    return next(
+        (n for n in names if ARCHIVE_TOOL_RE.search(n.lower()) and "unarchive" not in n.lower()),
+        "",
+    )
 
 
 def reuse_warnings(state: Json) -> list[Json]:
@@ -1635,6 +1638,7 @@ def status_table(state: Json, now: int | None = None) -> str:
         for key, label in (
             ("ask", "ask if done:"),
             ("waiting", "no answer yet:"),
+            ("silent", "no answer, look at the thread:"),
             ("open", "not done:"),
             ("archive", "verify, then archive:"),
         )
@@ -1670,32 +1674,45 @@ def human_items(state: Json) -> list[str]:
 
 # A PR that reached one of these states needs no more work from its thread.
 END_STATES = ("merged", "closed")
+STALE_ACTIONS = ("ask", "waiting", "silent", "open", "archive", "archived")
 DONE_ANSWERS = ("yes", "no")
 # The thread ends its last turn (report, cleanup) before the conductor asks it.
 ARCHIVE_GRACE = 600
+# A thread that does not answer gets the question again after this time, at most
+# `ARCHIVE_MAX_ASKS` times in all. Each question can start a new task of the thread.
+ARCHIVE_REASK = 3600
+ARCHIVE_MAX_ASKS = 2
+# The `seen` call for an answer can come this long after `done-answer`.
+ANSWER_SLACK = 60
 ARCHIVE_LABEL = "ARCHIVED"
 
 
-def stale_action(child: Json) -> str:
+def stale_action(child: Json, now: int | None = None) -> str:
     """What the cleanup does next with one row.
 
     `ask`: the work looks finished, ask the thread. `waiting`: asked, no answer
-    yet. `open`: the thread said no. `archive`: the thread said yes, so verify
-    and archive. `archived`: done. "" for a row with no thread or with work.
+    yet. `silent`: asked `ARCHIVE_MAX_ASKS` times with no answer, a human looks.
+    `open`: the thread said no. `archive`: the thread said yes, so verify and
+    archive. `archived`: done. "" for a row with no thread or with work.
     """
     if child.get("archived"):
         return "archived"
     if not child.get("session_id"):
         return ""
+    now = int(time.time()) if now is None else now
     answer = child.get("done_answer") or {}
     if answer.get("answer") == "yes":
         return "archive"
     if answer.get("answer") == "no":
-        # Ask again only after the thread reported something new.
+        # Ask again only after a new report. The `seen` call for the answer itself
+        # can come a moment after `done-answer`: that is not a new report.
         seen = int(child.get("last_seen") or 0)
-        return "ask" if seen > int(answer.get("at") or 0) else "open"
-    if child.get("done_asked"):
-        return "waiting"
+        return "ask" if seen > int(answer.get("at") or 0) + ANSWER_SLACK else "open"
+    asked = int(child.get("done_asked") or 0)
+    if asked:
+        if now - asked < ARCHIVE_REASK:
+            return "waiting"
+        return "ask" if int(child.get("done_asks") or 0) < ARCHIVE_MAX_ASKS else "silent"
     return "ask" if child.get("state") in END_STATES else ""
 
 
@@ -1713,12 +1730,20 @@ def archive_label(child: Json) -> str:
     return f"{ARCHIVE_LABEL} {child['code']} {child['ref']}: {title}{pr} | {where}{note}"
 
 
-def stale_rows(state: Json, now: int | None = None, mark: bool = False) -> Json:
-    """The rows of the cleanup, by next action. `mark` records the question as asked."""
+def stale_rows(
+    state: Json, now: int | None = None, mark: bool = False, refs: list[str] | None = None
+) -> Json:
+    """The rows of the cleanup, by next action.
+
+    `mark`: the conductor sends the question now, to the `ask` rows in `refs`
+    (a ref or a code), or to each `ask` row when `refs` is empty.
+    """
     now = int(time.time()) if now is None else now
-    out: Json = {"ask": [], "waiting": [], "open": [], "archive": [], "archived": []}
+    for ref in refs or []:
+        _thread_row(state, ref)
+    out: Json = {key: [] for key in STALE_ACTIONS}
     for child in state["children"]:
-        action = stale_action(child)
+        action = stale_action(child, now)
         if not action:
             continue
         row: Json = {
@@ -1732,22 +1757,30 @@ def stale_rows(state: Json, now: int | None = None, mark: bool = False) -> Json:
         }
         if action == "archived":
             row["label"] = archive_label(child)
-        if action == "ask" and mark:
+        if action == "ask" and mark and (not refs or {child["ref"], row["code"]} & set(refs)):
             child["done_asked"] = now
+            child["done_asks"] = int(child.get("done_asks") or 0) + 1
             child.pop("done_answer", None)
         out[action].append(row)
     return out
 
 
 def done_events(state: Json, now: int) -> list[Json]:
-    """One `done-check` event for each row whose work looks finished; asked once."""
+    """One `done-check` event for each row that the conductor must ask now.
+
+    The event only tells the conductor: `stale --mark` records the question.
+    Each row gets one event per question and per report of its thread, so a
+    lost event waits for the next `stale` call, not for a new event.
+    """
     events = []
     for child in state["children"]:
         seen = int(child.get("last_seen") or child.get("added") or now)
-        if stale_action(child) != "ask" or now - seen < ARCHIVE_GRACE:
+        flag = f"{int(child.get('done_asks') or 0)}:{seen}"
+        if stale_action(child, now) != "ask" or now - seen < ARCHIVE_GRACE:
             continue
-        child["done_asked"] = now
-        child.pop("done_answer", None)
+        if child.get("done_flag") == flag:
+            continue
+        child["done_flag"] = flag
         events.append(
             {
                 "kind": "done-check",
@@ -1781,6 +1814,8 @@ def record_done(state: Json, ref: str, answer: str, note: str = "", now: int | N
     now = int(time.time()) if now is None else now
     child["done_answer"] = {"answer": answer, "at": now, "note": note.strip()[:300]}
     child.setdefault("done_asked", now)
+    # The answer is a report of the thread: it also resets the stall timer.
+    child["last_seen"] = max(int(child.get("last_seen") or 0), now)
     return child
 
 
@@ -1845,7 +1880,7 @@ def archive_child(
 def unarchive_child(state: Json, ref: str) -> Json:
     """The user restored a thread: forget the archive mark and the done check."""
     child = _thread_row(state, ref)
-    for key in ("archived", "done_answer", "done_asked"):
+    for key in ("archived", "done_answer", "done_asked", "done_asks", "done_flag"):
         child.pop(key, None)
     return child
 
@@ -2267,7 +2302,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--review-threads-json", "--threads-json", dest="threads_json", required=True)
     action("seen").add_argument("--ref", required=True)
     action("next")
-    action("stale").add_argument("--mark", action="store_true")
+    sub = action("stale")
+    sub.add_argument("--mark", action="store_true")
+    sub.add_argument("--ref", action="append", default=[])
     sub = action("done-answer")
     sub.add_argument("--ref", required=True)
     sub.add_argument("--answer", required=True, choices=DONE_ANSWERS)
@@ -2405,7 +2442,7 @@ def _run_state(args: argparse.Namespace, env: Mapping[str, str] | None) -> Any:
     elif args.action == "seen":
         result = mark_seen(state, args.ref)
     elif args.action == "stale":
-        result = stale_rows(state, mark=args.mark)
+        result = stale_rows(state, mark=args.mark, refs=args.ref)
     elif args.action == "done-answer":
         result = record_done(state, args.ref, args.answer, args.note)
     elif args.action == "archive":
