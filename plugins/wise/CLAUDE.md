@@ -88,6 +88,14 @@ Current actions (all standalone):
   remembered file state is distrusted (the original session may touch
   the same tree in parallel) and a fresh git baseline is snapshotted.
   Optionally starts straight on a new goal passed as the argument.
+- `/wise-continue` - continue the work of the session after an
+  interruption (the opposite contract of `/wise-fork`: the work still
+  belongs to this session). It checks the real state before it repeats
+  a step (git, the PR, background work, engine runs), prints every open
+  question with a `Q` code, then continues each task that does not wait
+  for an answer. The invocation is never an approval. Its own tool use
+  is read-only; an interrupted engine run follows
+  `wise-workflow-resume/SKILL.md` as a procedure.
 - `/wise-report` — verified session status report. Recalls claims from
   context/memory, verifies each against git, `gh` PR/CI state, workflow
   runs, and files on disk, then emits a compact ref-coded report
@@ -325,6 +333,7 @@ plugins/wise/
     ├── wise-profile/SKILL.md        # session token-budget profile (low|medium|max; budget only, never correctness)
     ├── wise-communicator/SKILL.md   # Wise messaging: on/off, status, send or ask through the communicator
     ├── wise-fork/SKILL.md           # reorient a forked session (context = background; pre-fork work dropped)
+    ├── wise-continue/SKILL.md       # continue after an interruption (check state, list open questions, continue; never an approval)
     ├── wise-report/SKILL.md         # verified session status report (ref-coded, evidence-tagged; --full / --save)
     ├── wise-insights-mine/SKILL.md  # self-improvement loop: mine sessions → draft skills
     ├── wise-insights-refine/SKILL.md # consolidate learned skills: merge overlaps → retire originals
